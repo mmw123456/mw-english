@@ -8,7 +8,7 @@ import os
 
 from fontTools.ttLib import TTFont
 
-OUT = r"D:\AI项目工程\BackWord-App\app\assets\fonts"
+OUT = r"D:\ai-projects\mw-english\app\assets\fonts"
 os.makedirs(OUT, exist_ok=True)
 
 for w, name in (("400", "Regular"), ("700", "Bold")):

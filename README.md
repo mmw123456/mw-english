@@ -4,13 +4,17 @@
 
 纯本地运行，无登录、无网络依赖。用 Flutter 写，Android 优先，后续可扩 iOS。
 
+**项目路径：`D:\ai-projects\mw-english`**（纯英文，直接在该目录构建，不再需要同步副本）。
+
 ## 当前进度
 
 | 阶段 | 状态 |
 |---|---|
 | 阶段 0：方案确认 + 数据准备 | 完成 |
 | 阶段 1：构建环境搭建 + 可跑通 APK | 完成 |
-| 阶段 2（P0）：学习闭环 | 未开始 |
+| 阶段 2：主题 + 4 Tab 骨架 | 完成 |
+| 阶段 3：词库接入（820 词 / 43,350 词典） | 完成 |
+| 阶段 4：学习卡片 + Leitner 调度 | 未开始 |
 
 P0 目标只做一件事：能背单词。骨架、主题、SQLite、卡片、三题型、Leitner 调度、真机实测。
 AI 文章、查词、PDF 导入、统计、拼写留到 P1 之后。
@@ -40,7 +44,8 @@ _source/                    数据处理脚本
    repair.py                修 PDF 断词
    build_dataset.py         生成 CSV + dict.sqlite
    api_push.py              网络受限时的推送脚本（见下）
-   build_release.sh         一键出 release APK（自动绕开中文路径）
+   build_release.sh         一键出 release APK（校验 ASCII 路径后直接构建）
+   fix_paths.py             旧父目录路径批量替换（迁移用，一次性）
    fonts/convert.py         woff2 → ttf（旧方案，已改用官方 OTF）
 项目日志.md                  决策记录、环境版本、踩坑记录
 ```
@@ -121,10 +126,11 @@ export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
 1. **AGP 拒绝中文路径**。项目位于含中文的目录时，Gradle 直接失败。已在 `gradle.properties` 加
    `android.overridePathCheck=true` 绕过 Gradle 侧检查。
 
-2. **AOT 编译器不认中文路径**。`gen_snapshot` 按 ANSI 读路径，中文变乱码，release 构建报
+2. **AOT 编译器不认中文路径（已解决）**。`gen_snapshot` 按 ANSI 读路径，中文变乱码，release 构建报
    `Dart snapshot generator failed with exit code 255` + `Unable to read file: D:\AI????\...`。
-   **debug 能过，release 必挂**。解法：把工程放到纯英文路径下构建（例如 `D:\build\mw_english`），
-   或用 junction 之外的方式真正迁移目录（junction 无效，Dart 会解析成真实中文路径）。
+   **debug 能过，release 必挂**。工程原先在 `D:\AI项目工程\...`，靠同步到英文副本出包；
+   2026-11-25 已把工程真身迁到 `D:\ai-projects\mw-english`，现在直接构建。
+   junction 无效（Dart 会解析成真实中文路径），只能真迁。
 
 3. **NDK 是强制的**。注释掉 `ndkVersion` 没用，Flutter Gradle 插件会自己补上并要求下载 2.1 GB 的 NDK。
 

@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../data/dao/detail_dao.dart';
+import '../../data/dao/settings_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/word_entry.dart';
+import 'word_detail_page.dart';
 
 /// 词库页：我的词表 + 离线查词。
 ///
 /// 数据来自本地 SQLite（assets/db/dict.sqlite 首次启动拷入）。
-/// 点任一词条弹出详情，释义分「单词本原文」与「词典补全」两段并标注来源。
+/// 点任一词条进详情整页；顶部两个开关：排序（原序 / 随机）与遮盖中文。
 class WordsPage extends StatefulWidget {
   const WordsPage({super.key});
 
@@ -20,6 +23,8 @@ class WordsPage extends StatefulWidget {
 
 class _WordsPageState extends State<WordsPage> {
   static const _dao = WordDao();
+  static const _settings = SettingsDao();
+  static const _detailDao = DetailDao();
 
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _debounce;
@@ -28,12 +33,22 @@ class _WordsPageState extends State<WordsPage> {
   String? _error;
 
   int _myCount = 0;
+  int _addedCount = 0;
   int _dictCount = 0;
   List<WordEntry> _myWords = const [];
+  List<DictEntry> _addedWords = const [];
+
+  /// 随机排序后的副本。true 时列表读它，数据库顺序不动。
+  bool _randomOrder = false;
+  List<WordEntry> _shuffled = const [];
+
+  bool _masked = false;
+  final Set<String> _revealed = <String>{};
 
   bool _searching = false;
   String _query = '';
   List<WordEntry> _hitMy = const [];
+  List<DictEntry> _hitAdded = const [];
   List<DictEntry> _hitDict = const [];
 
   @override
@@ -54,14 +69,21 @@ class _WordsPageState extends State<WordsPage> {
       final counts = await Future.wait([
         _dao.countMyWords(),
         _dao.countDictionary(),
+        _settings.addedCount(),
       ]);
       final words = await _dao.loadMyWords(limit: 1000);
+      final added = await _dao.loadAddedWords();
+      final masked = await _settings.maskChinese();
       if (!mounted) return;
       setState(() {
         _myCount = counts[0];
         _dictCount = counts[1];
+        _addedCount = counts[2];
         _myWords = words;
+        _addedWords = added;
+        _masked = masked;
         _loading = false;
+        if (_randomOrder) _shuffled = _shuffle(words);
       });
     } catch (e) {
       if (!mounted) return;
@@ -72,6 +94,33 @@ class _WordsPageState extends State<WordsPage> {
     }
   }
 
+  List<WordEntry> _shuffle(List<WordEntry> src) {
+    final list = List<WordEntry>.of(src);
+    list.shuffle();
+    return list;
+  }
+
+  void _toggleOrder() {
+    setState(() {
+      _randomOrder = !_randomOrder;
+      if (_randomOrder) _shuffled = _shuffle(_myWords);
+    });
+  }
+
+  Future<void> _toggleMask() async {
+    final next = !_masked;
+    await _settings.setMaskChinese(next);
+    if (!mounted) return;
+    setState(() {
+      _masked = next;
+      _revealed.clear();
+    });
+  }
+
+  bool _isMasked(String key) => _masked && !_revealed.contains(key);
+
+  void _reveal(String key) => setState(() => _revealed.add(key));
+
   void _onQueryChanged(String raw) {
     _debounce?.cancel();
     final q = raw.trim();
@@ -80,6 +129,7 @@ class _WordsPageState extends State<WordsPage> {
         _searching = false;
         _query = '';
         _hitMy = const [];
+        _hitAdded = const [];
         _hitDict = const [];
       });
       return;
@@ -92,6 +142,7 @@ class _WordsPageState extends State<WordsPage> {
       final results = await Future.wait([
         _dao.searchMyWords(q),
         _dao.searchDictionary(q),
+        _dao.searchAddedWords(q),
       ]);
       if (!mounted) return;
       setState(() {
@@ -99,6 +150,7 @@ class _WordsPageState extends State<WordsPage> {
         _searching = true;
         _hitMy = results[0] as List<WordEntry>;
         _hitDict = results[1] as List<DictEntry>;
+        _hitAdded = results[2] as List<DictEntry>;
       });
     } catch (_) {
       if (!mounted) return;
@@ -106,15 +158,49 @@ class _WordsPageState extends State<WordsPage> {
         _query = q;
         _searching = true;
         _hitMy = const [];
+        _hitAdded = const [];
         _hitDict = const [];
       });
     }
   }
 
+  Future<void> _openDetail(String wordKey, {String? displayWord}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WordDetailPage(wordKey: wordKey, displayWord: displayWord),
+      ),
+    );
+    if (!mounted) return;
+    _loadBase();
+    if (_searching && _query.isNotEmpty) _runSearch(_query);
+  }
+
+  Future<void> _removeAdded(String wordKey, String word) async {
+    await _detailDao.removeFromMyList(wordKey);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已移除 $word'), duration: const Duration(seconds: 2)),
+    );
+    _loadBase();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('词库')),
+      appBar: AppBar(
+        title: const Text('词库'),
+        actions: [
+          IconButton(
+            tooltip: _masked ? '取消遮盖中文' : '遮盖中文',
+            onPressed: _toggleMask,
+            icon: Icon(
+              _masked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+              size: 20,
+              color: _masked ? AppColors.accent : AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -156,9 +242,11 @@ class _WordsPageState extends State<WordsPage> {
 
   Widget _browse() {
     final text = Theme.of(context).textTheme;
+    final words = _randomOrder ? _shuffled : _myWords;
+
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-      itemCount: _myWords.length + 1,
+      itemCount: words.length + _addedWords.length + 1,
       itemBuilder: (context, i) {
         if (i == 0) {
           return Column(
@@ -169,9 +257,11 @@ class _WordsPageState extends State<WordsPage> {
                   Expanded(
                     child: _LibCard(
                       label: '我的词表',
-                      value: '$_myCount',
+                      value: _addedCount > 0
+                          ? '$_myCount+$_addedCount'
+                          : '$_myCount',
                       unit: '词',
-                      note: '单词本 PDF 原序',
+                      note: _addedCount > 0 ? '单词本 820 + 自加 $_addedCount' : '单词本 PDF 原序',
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -188,26 +278,53 @@ class _WordsPageState extends State<WordsPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 28),
-              Text(
-                '词表',
-                style: text.labelMedium?.copyWith(
-                  letterSpacing: 1.2,
-                  color: AppColors.textTertiary,
-                ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Text(
+                    '词表',
+                    style: text.labelMedium?.copyWith(
+                      letterSpacing: 1.2,
+                      color: AppColors.textTertiary,
+                    ),
+                  ),
+                  const Spacer(),
+                  _OrderToggle(
+                    random: _randomOrder,
+                    onTap: _toggleOrder,
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
             ],
           );
         }
-        final entry = _myWords[i - 1];
-        return _WordRow(entry: entry, onTap: () => _showDetail(entry));
+
+        final wi = i - 1;
+        if (wi < words.length) {
+          final entry = words[wi];
+          return _WordRow(
+            entry: entry,
+            masked: _isMasked('w-${entry.wordKey}'),
+            onReveal: () => _reveal('w-${entry.wordKey}'),
+            onTap: () => _openDetail(entry.wordKey, displayWord: entry.word),
+          );
+        }
+
+        final added = _addedWords[wi - words.length];
+        return _AddedRow(
+          entry: added,
+          masked: _isMasked('w-${added.word}'),
+          onReveal: () => _reveal('w-${added.word}'),
+          onTap: () => _openDetail(added.word, displayWord: added.word),
+          onRemove: () => _removeAdded(added.word, added.word),
+        );
       },
     );
   }
 
   Widget _searchResult() {
-    if (_hitMy.isEmpty && _hitDict.isEmpty) {
+    if (_hitMy.isEmpty && _hitAdded.isEmpty && _hitDict.isEmpty) {
       return _EmptyState(
         icon: Icons.search_off,
         title: '没找到「$_query」',
@@ -220,25 +337,37 @@ class _WordsPageState extends State<WordsPage> {
         if (_hitMy.isNotEmpty) ...[
           _GroupLabel('我的词表 · ${_hitMy.length}'),
           for (final e in _hitMy)
-            _WordRow(entry: e, onTap: () => _showDetail(e)),
+            _WordRow(
+              entry: e,
+              masked: _isMasked('w-${e.wordKey}'),
+              onReveal: () => _reveal('w-${e.wordKey}'),
+              onTap: () => _openDetail(e.wordKey, displayWord: e.word),
+            ),
+          const SizedBox(height: 24),
+        ],
+        if (_hitAdded.isNotEmpty) ...[
+          _GroupLabel('自加词 · ${_hitAdded.length}'),
+          for (final e in _hitAdded)
+            _AddedRow(
+              entry: e,
+              masked: _isMasked('w-${e.word}'),
+              onReveal: () => _reveal('w-${e.word}'),
+              onTap: () => _openDetail(e.word, displayWord: e.word),
+              onRemove: () => _removeAdded(e.word, e.word),
+            ),
           const SizedBox(height: 24),
         ],
         if (_hitDict.isNotEmpty) ...[
           _GroupLabel('离线词典 · ${_hitDict.length}'),
-          for (final e in _hitDict) _DictRow(entry: e),
+          for (final e in _hitDict)
+            _DictRow(
+              entry: e,
+              masked: _isMasked('w-${e.word}'),
+              onReveal: () => _reveal('w-${e.word}'),
+              onTap: () => _openDetail(e.word, displayWord: e.word),
+            ),
         ],
       ],
-    );
-  }
-
-  void _showDetail(WordEntry entry) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      isScrollControlled: true,
-      showDragHandle: true,
-      constraints: const BoxConstraints(maxHeight: 560),
-      builder: (_) => _WordDetailSheet(entry: entry),
     );
   }
 }
@@ -306,11 +435,55 @@ class _SearchField extends StatelessWidget {
   }
 }
 
+/// 排序切换：原序 / 随机。点一次随机重排一次，不动数据库顺序。
+class _OrderToggle extends StatelessWidget {
+  const _OrderToggle({required this.random, required this.onTap});
+
+  final bool random;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Row(
+          children: [
+            Icon(
+              random ? Icons.shuffle_rounded : Icons.format_list_numbered_rounded,
+              size: 14,
+              color: random ? AppColors.accent : AppColors.textTertiary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              random ? '随机' : '原序',
+              style: text.labelSmall?.copyWith(
+                color: random ? AppColors.accent : AppColors.textTertiary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _WordRow extends StatelessWidget {
-  const _WordRow({required this.entry, required this.onTap});
+  const _WordRow({
+    required this.entry,
+    required this.onTap,
+    required this.masked,
+    required this.onReveal,
+  });
 
   final WordEntry entry;
   final VoidCallback onTap;
+  final bool masked;
+  final VoidCallback onReveal;
 
   @override
   Widget build(BuildContext context) {
@@ -358,12 +531,15 @@ class _WordRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    entry.meaningPdf.replaceAll('\n', ' '),
-                    style: text.bodySmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  if (masked)
+                    _MaskChineseLine(onTap: onReveal)
+                  else
+                    Text(
+                      entry.meaningPdf.replaceAll('\n', ' '),
+                      style: text.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                 ],
               ),
             ),
@@ -374,160 +550,167 @@ class _WordRow extends StatelessWidget {
   }
 }
 
-class _DictRow extends StatelessWidget {
-  const _DictRow({required this.entry});
+class _AddedRow extends StatelessWidget {
+  const _AddedRow({
+    required this.entry,
+    required this.onTap,
+    required this.onRemove,
+    required this.masked,
+    required this.onReveal,
+  });
 
   final DictEntry entry;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+  final bool masked;
+  final VoidCallback onReveal;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: Text(
-                  entry.word,
-                  style: text.titleSmall,
-                  overflow: TextOverflow.ellipsis,
-                ),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(width: 34, child: Icon(Icons.bookmark_rounded, size: 12, color: AppColors.textTertiary)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Flexible(child: Text(entry.word, style: text.titleSmall, overflow: TextOverflow.ellipsis)),
+                      const SizedBox(width: 8),
+                      Text(
+                        '自加',
+                        style: text.labelSmall?.copyWith(color: AppColors.textTertiary, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  if (masked)
+                    _MaskChineseLine(onTap: onReveal)
+                  else
+                    Text(
+                      entry.translation.replaceAll('\n', ' / '),
+                      style: text.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
               ),
-              if (entry.phonetic.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Text(
-                  '/${entry.phonetic}/',
-                  style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(
-            entry.translation.replaceAll('\n', ' / '),
-            style: text.bodySmall,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+            ),
+            IconButton(
+              onPressed: onRemove,
+              tooltip: '从我的词表移除',
+              icon: const Icon(Icons.close, size: 15, color: AppColors.textTertiary),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// 词条详情：两段释义并列，明确标注来源。
-class _WordDetailSheet extends StatelessWidget {
-  const _WordDetailSheet({required this.entry});
+class _DictRow extends StatelessWidget {
+  const _DictRow({
+    required this.entry,
+    required this.onTap,
+    required this.masked,
+    required this.onReveal,
+  });
 
-  final WordEntry entry;
+  final DictEntry entry;
+  final VoidCallback onTap;
+  final bool masked;
+  final VoidCallback onReveal;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Flexible(
-              child: Text(
-                entry.word,
-                style: text.headlineSmall,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(
+                    entry.word,
+                    style: text.titleSmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (entry.phonetic.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '/${entry.phonetic}/',
+                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 3),
+            if (masked)
+              _MaskChineseLine(onTap: onReveal)
+            else
+              Text(
+                entry.translation.replaceAll('\n', ' / '),
+                style: text.bodySmall,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-            ),
-            if (entry.phonetic.isNotEmpty) ...[
-              const SizedBox(width: 10),
-              Text(
-                '/${entry.phonetic}/',
-                style: text.labelMedium?.copyWith(
-                  color: AppColors.textTertiary,
-                ),
-              ),
-            ],
           ],
         ),
-        const SizedBox(height: 22),
-        _SourceBlock(
-          label: '单词本原文',
-          body: entry.meaningPdf,
-          note: entry.pdfTruncated ? 'PDF 里这条被「…」截断过，完整词义看下方词典' : null,
-        ),
-        const SizedBox(height: 18),
-        _SourceBlock(
-          label: '词典补全',
-          body: entry.meaningEcdict.isEmpty
-              ? '词典未收录这个词条'
-              : entry.meaningEcdict,
-          dim: entry.meaningEcdict.isEmpty,
-        ),
-        if (entry.tag.isNotEmpty) ...[
-          const SizedBox(height: 22),
-          Text(
-            entry.tag.toUpperCase(),
-            style: text.labelSmall?.copyWith(
-              color: AppColors.textTertiary,
-              letterSpacing: 1.4,
-            ),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }
 
-class _SourceBlock extends StatelessWidget {
-  const _SourceBlock({
-    required this.label,
-    required this.body,
-    this.note,
-    this.dim = false,
-  });
+class _MaskChineseLine extends StatelessWidget {
+  const _MaskChineseLine({required this.onTap});
 
-  final String label;
-  final String body;
-  final String? note;
-  final bool dim;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: text.labelSmall?.copyWith(
-            color: AppColors.textTertiary,
-            letterSpacing: 1.2,
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        children: [
+          Container(
+            width: 96,
+            height: 11,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceMuted,
+              borderRadius: BorderRadius.circular(3),
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          body,
-          style: text.bodyMedium?.copyWith(
-            height: 1.75,
-            color: dim ? AppColors.textTertiary : null,
-          ),
-        ),
-        if (note != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(width: 8),
           Text(
-            note!,
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            '点一下显示',
+            style: Theme.of(context)
+                .textTheme
+                .labelSmall
+                ?.copyWith(color: AppColors.textTertiary, fontSize: 10),
           ),
         ],
-      ],
+      ),
     );
   }
 }

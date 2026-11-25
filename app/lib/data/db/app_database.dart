@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -8,7 +9,8 @@ import 'package:sqflite/sqflite.dart';
 ///
 /// 只有一个库文件 `mw_english.db`，里面同时装：
 /// - 词库表 `words`（43,350 词离线词典）、`my_words`（820 词单词本）、`roots`（词根）
-/// - 用户表 `study_record`（学习记录）、`study_log`（答题流水）、`settings`（设置）
+/// - 用户表 `study_record`（学习记录）、`study_log`（答题流水）、`settings`（设置）、
+///   `synonyms`（近义词，首次启动从 assets 灌入）、`user_added_words`（自加词）
 ///
 /// 首次启动从 assets 拷 `dict.sqlite` 到 databases 目录，再补建用户表。
 /// 词库是只读的，用户数据单独建表，所以以后换词库只要重导三张词表，
@@ -17,6 +19,7 @@ class AppDatabase {
   AppDatabase._();
 
   static const String assetPath = 'assets/db/dict.sqlite';
+  static const String synonymsAsset = 'assets/data/synonyms.json';
   static const String fileName = 'mw_english.db';
 
   /// 词库资源版本。
@@ -27,12 +30,15 @@ class AppDatabase {
   static const int _dictRevision = 1;
 
   /// 用户表结构版本，与 `PRAGMA user_version` 对应。
-  static const int _schemaVersion = 1;
+  ///
+  /// 2 = 增加 `synonyms`、`user_added_words`（v0.4.0）。
+  static const int _schemaVersion = 2;
 
   static Database? _db;
   static Future<Database>? _opening;
+  static bool _synonymsSeeded = false;
 
-  /// 拿到数据库连接。首次调用会触发资源拷贝与建表。
+  /// 拿到数据库连接。首次调用会触发资源拷贝、建表与近义词灌入。
   static Future<Database> open() {
     final existing = _db;
     if (existing != null) return Future.value(existing);
@@ -51,6 +57,7 @@ class AppDatabase {
     final db = _db;
     _db = null;
     _opening = null;
+    _synonymsSeeded = false;
     if (db != null && db.isOpen) await db.close();
   }
 
@@ -59,12 +66,14 @@ class AppDatabase {
     final path = p.join(dir, fileName);
     await _ensureAssetCopied(dir, path);
 
-    return openDatabase(
+    final db = await openDatabase(
       path,
       version: _schemaVersion,
       onCreate: (db, version) => _createUserTables(db),
       onUpgrade: (db, oldVersion, newVersion) => _createUserTables(db),
     );
+    await _seedSynonyms(db);
+    return db;
   }
 
   static Future<void> _ensureAssetCopied(String dir, String path) async {
@@ -80,7 +89,7 @@ class AppDatabase {
   }
 
   /// 用户表。全部 IF NOT EXISTS——从 assets 拷来的库 user_version 是 0，
-  /// 首次 openDatabase 走的是 onUpgrade(0, 1) 而不是 onCreate。
+  /// 首次 openDatabase 走的是 onUpgrade(0, 2) 而不是 onCreate。
   static Future<void> _createUserTables(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS study_record(
@@ -118,11 +127,86 @@ class AppDatabase {
       )
     ''');
 
+    // 近义词：只做 820 词，词典里的其他词一行都没有。
+    // 单独建表而不是塞进 dict.sqlite，好处是换词库/补数据时不用重拷整库。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS synonyms(
+        word_key    TEXT NOT NULL,
+        syn_key     TEXT NOT NULL,
+        distinction TEXT NOT NULL,
+        rank        INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(word_key, syn_key)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_syn_word ON synonyms(word_key)',
+    );
+
+    // 用户从词典里自己加进来的词。不动 my_words 的 1–820 原序。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_added_words(
+        word_key TEXT PRIMARY KEY,
+        added_at INTEGER NOT NULL
+      )
+    ''');
+
     await db.insert(
       'settings',
       {'key': 'dict_revision', 'value': _dictRevision.toString()},
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+  }
+
+  /// 把 assets 里的近义词灌进 `synonyms` 表。
+  ///
+  /// 只灌一次：表为空才动手。词库资源换了、`synonyms.json` 变多时，
+  /// 用 `synonyms` 的条数判断不够准，所以这里以「表空」为唯一条件，
+  /// 补数据靠 `_source/gen_synonyms.py` 重出 json + 手动清表。
+  static Future<void> _seedSynonyms(Database db) async {
+    if (_synonymsSeeded) return;
+    final count = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM synonyms'),
+        ) ??
+        0;
+    if (count > 0) {
+      _synonymsSeeded = true;
+      return;
+    }
+
+    try {
+      final raw = await rootBundle.loadString(synonymsAsset);
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+
+      final batch = db.batch();
+      var rank = 0;
+      decoded.forEach((key, value) {
+        if (value is! List) return;
+        final wordKey = key.toString();
+        rank = 0;
+        for (final item in value) {
+          if (item is! Map) continue;
+          final syn = (item['w'] ?? '').toString().trim().toLowerCase();
+          final dist = (item['dist'] ?? '').toString().trim();
+          if (syn.isEmpty || dist.isEmpty) continue;
+          batch.insert(
+            'synonyms',
+            {
+              'word_key': wordKey,
+              'syn_key': syn,
+              'distinction': dist,
+              'rank': rank++,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+      });
+      await batch.commit(noResult: true);
+      _synonymsSeeded = true;
+    } catch (_) {
+      // assets 缺失（例如测试环境）不算致命：详情页近义词区块整块不显示。
+      _synonymsSeeded = true;
+    }
   }
 }
 

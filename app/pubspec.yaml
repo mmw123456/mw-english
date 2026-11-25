@@ -2,7 +2,7 @@ name: mw_english
 description: "MW English — 离线背单词 App"
 publish_to: 'none'
 
-version: 0.3.0+3
+version: 0.4.0+4
 
 environment:
   sdk: ^3.14.0
@@ -36,3 +36,5 @@ flutter:
 
   assets:
     - assets/db/
+    # 近义词数据：首次启动灌进 synonyms 表（814 词，其余 6 词无近义词）
+    - assets/data/
