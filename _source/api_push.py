@@ -118,6 +118,20 @@ def main():
 
     api = Api(get_token())
 
+    # 0) 空仓库无法创建 blob，先用 Contents API 塞一个占位文件触发初始 commit
+    try:
+        api.call("GET", f"/repos/{owner}/{repo}/git/ref/heads/{branch}")
+        print("远程   : 分支已存在")
+    except RuntimeError as e:
+        if "-> 404" not in str(e) and "-> 409" not in str(e):
+            raise
+        print("远程   : 空仓库，创建初始 commit")
+        api.call("PUT", f"/repos/{owner}/{repo}/contents/.api-push-init", {
+            "message": "chore: init",
+            "content": base64.b64encode(b"init\n").decode("ascii"),
+            "branch": branch,
+        })
+
     # 1) 上传 blob
     tree_items = []
     total_bytes = 0
