@@ -64,7 +64,7 @@ class ProfilePage extends StatelessWidget {
           const _Tile(icon: Icons.file_upload_outlined, title: '导入进度', value: '未接'),
           const SizedBox(height: 24),
           const _GroupLabel('关于'),
-          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.5.0 (5)'),
+          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.6.0 (6)'),
           const _Tile(icon: Icons.cloud_off_outlined, title: '网络', value: '完全离线'),
           const SizedBox(height: 32),
           Center(

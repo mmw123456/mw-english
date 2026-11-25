@@ -1,17 +1,25 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
+import '../../data/study/study_flow.dart';
 import '../../data/tts/speech.dart';
 import '../words/word_detail_page.dart';
 
-/// 学习会话：认词卡 + 三题型轮换 + 当日重测。
+/// 学习会话：单词 + 四个中文意思，只有这一种题。
 ///
 /// 卡片来源是 [StudyDao.buildSession]：到期复习 + 今日新词，按比例交错。
 /// 答错的词当天必再出一次，新词当天也收尾复习一次 —— 这两类都靠
-/// 「把卡重新追加到队尾」实现，不重查数据库，所以同一场会话里不会重复刷屏。
+/// 「把卡重新追加到队尾」实现，重测卡的选项会重新洗牌。
+///
+/// 交互（v0.6.0）：
+/// - 点错：该选项变红禁用，留在本卡继续选，不揭示正确答案；首次点错即记错
+/// - 点对：变绿，500ms 后自动走
+/// - 新词答对、或答错后才答对 → 先进详情整页，出来再下一张
 class StudySessionPage extends StatefulWidget {
   const StudySessionPage({this.onlyReview = false, super.key});
 
@@ -26,6 +34,8 @@ class _StudySessionPageState extends State<StudySessionPage> {
   static const _dao = StudyDao();
 
   final List<StudyCard> _queue = [];
+
+  /// 同一个词一场会话最多补几张重测卡，避免一直错一直循环。
   final Map<String, int> _requeued = {};
 
   StudySession? _session;
@@ -33,15 +43,14 @@ class _StudySessionPageState extends State<StudySessionPage> {
   bool _loading = true;
 
   int _index = 0;
-  bool _answered = false;
-  int? _selected;
-  bool? _selfVerdict;
+  CardProgress _progress = CardProgress();
+  bool _busy = false;
+  Timer? _advanceTimer;
 
   int _newDone = 0;
   int _reviewDone = 0;
-  int _correctCount = 0;
-  int _wrongCount = 0;
-  int _answeredCount = 0;
+  int _firstRight = 0;
+  int _firstWrong = 0;
 
   StudyCard? get _card => _index < _queue.length ? _queue[_index] : null;
 
@@ -49,6 +58,12 @@ class _StudySessionPageState extends State<StudySessionPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _advanceTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -71,78 +86,104 @@ class _StudySessionPageState extends State<StudySessionPage> {
     }
   }
 
-  Future<void> _answer(bool correct) async {
+  Future<void> _tap(int i) async {
     final card = _card;
-    if (card == null || _answered) return;
+    if (card == null || _busy) return;
 
+    final tap = _progress.tap(i, card.answerIndex);
+    if (tap == CardTap.ignored) return;
+
+    if (tap == CardTap.wrong) {
+      // 首次点错就按 Leitner 记错：降一箱、进当日重测。
+      setState(() => _firstWrong++);
+      _busy = true;
+      try {
+        final result = await _dao.answer(card: card, correct: false);
+        if (result.retest) await _requeue(card);
+      } catch (_) {
+        // 落库失败不打断学习，只是这一次没记进调度。
+      } finally {
+        _busy = false;
+      }
+      return;
+    }
+
+    // 答对：先点亮，500ms 后走。
     setState(() {
-      _answered = true;
-      _correctCount += correct ? 1 : 0;
-      _wrongCount += correct ? 0 : 1;
-      _answeredCount++;
       if (card.isNew) {
         _newDone++;
       } else {
         _reviewDone++;
       }
+      if (tap == CardTap.correctFirstTry) _firstRight++;
     });
 
-    try {
-      final result = await _dao.answer(card: card, correct: correct);
-      if (!mounted) return;
-      // 当天还要再考一次的（答错 / 新词收尾），追加到队尾。
-      // 同一个词一场会话最多补 2 次，避免一直答错一直循环。
-      final times = _requeued[card.wordKey] ?? 0;
-      if (result.retest && times < 2) {
-        _requeued[card.wordKey] = times + 1;
-        _queue.add(_retestCopy(card));
-      }
-    } catch (_) {
-      // 落库失败不打断学习，只是这一次不计入统计。
+    _advanceTimer?.cancel();
+    _advanceTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) _afterCorrect(card);
+    });
+
+    // 已经按答错记过的卡，后来选对不改判、也不再记一次。
+    if (tap == CardTap.correctFirstTry) {
+      unawaited(_recordCorrect(card));
     }
   }
 
-  /// 重测卡：强制主动回忆，不再给选项提示。
-  StudyCard _retestCopy(StudyCard card) {
-    return StudyCard(
-      wordKey: card.wordKey,
-      word: card.word,
-      phonetic: card.phonetic,
-      meaning: card.meaning,
-      meaningEcdict: card.meaningEcdict,
-      box: card.box,
-      isNew: false,
-      isRetest: true,
-      type: QuestionType.recall,
-      options: const [],
-      answerIndex: -1,
+  Future<void> _recordCorrect(StudyCard card) async {
+    try {
+      final result = await _dao.answer(card: card, correct: true);
+      // 新词当天收尾复习：库里的 retest 被点亮，补一张到队尾。
+      if (result.retest) await _requeue(card);
+    } catch (_) {
+      // 同上，不打断。
+    }
+  }
+
+  Future<void> _requeue(StudyCard card) async {
+    final times = _requeued[card.wordKey] ?? 0;
+    if (times >= 2) return;
+    _requeued[card.wordKey] = times + 1;
+    try {
+      final fresh = await _dao.rebuildCard(card.wordKey);
+      if (fresh == null || !mounted) return;
+      setState(() => _queue.add(fresh));
+    } catch (_) {
+      // 补卡失败就算了，明天还会到期。
+    }
+  }
+
+  void _afterCorrect(StudyCard card) {
+    final exit = exitAfterCorrect(
+      isNew: card.isNew,
+      hadWrong: _progress.recordedWrong,
     );
+    if (exit == CardExit.detail) {
+      _openDetailThenNext(card);
+    } else {
+      _next();
+    }
+  }
+
+  /// 进详情整页，出来就下一张 —— 「下一个」按钮和上滑都只是关掉详情页，
+  /// 由这里统一推进，所以按返回键退出详情也不会卡在同一张卡上。
+  Future<void> _openDetailThenNext(StudyCard card) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => WordDetailPage(wordKey: card.wordKey, showNext: true),
+      ),
+    );
+    if (!mounted) return;
+    _next();
   }
 
   void _next() {
     if (!mounted) return;
+    _advanceTimer?.cancel();
     setState(() {
       _index++;
-      _answered = false;
-      _selected = null;
-      _selfVerdict = null;
+      _progress = CardProgress();
+      _busy = false;
     });
-  }
-
-  void _pick(int i) {
-    final card = _card;
-    if (card == null || _answered) return;
-    setState(() {
-      _selected = i;
-      _selfVerdict = i == card.answerIndex;
-    });
-    _answer(i == card.answerIndex);
-  }
-
-  void _verdict(bool remembered) {
-    if (_answered) return;
-    setState(() => _selfVerdict = remembered);
-    _answer(remembered);
   }
 
   Future<void> _speak(String text) async {
@@ -163,7 +204,7 @@ class _StudySessionPageState extends State<StudySessionPage> {
   }
 
   void _close() {
-    Navigator.of(context).pop(_answeredCount > 0);
+    Navigator.of(context).pop(_index > 0);
   }
 
   @override
@@ -178,7 +219,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
         ),
         title: Text(_title()),
         actions: [
-          if (_card != null)
+          // 答完之后这张卡马上就要走了，别再让人从这里进详情页，
+          // 否则会和 500ms 后自动跳转的详情页叠在一起。
+          if (_card != null && !_progress.resolved)
             IconButton(
               tooltip: '词条详情',
               onPressed: () => _openDetail(_card!.wordKey),
@@ -192,7 +235,7 @@ class _StudySessionPageState extends State<StudySessionPage> {
                 child: LinearProgressIndicator(
                   value: _queue.isEmpty
                       ? 0
-                      : (_answeredCount / _queue.length).clamp(0.0, 1.0),
+                      : (_index / _queue.length).clamp(0.0, 1.0),
                   minHeight: 2,
                   backgroundColor: AppColors.divider,
                   color: AppColors.accent,
@@ -207,7 +250,7 @@ class _StudySessionPageState extends State<StudySessionPage> {
     if (_loading) return '';
     if (_session == null || _session!.isEmpty) return '学习';
     if (_card == null) return '完成';
-    return '${_answeredCount + 1} / ${_queue.length}';
+    return '${_index + 1} / ${_queue.length}';
   }
 
   Widget _body() {
@@ -237,16 +280,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
     final card = _card;
     if (card == null) return _summary();
 
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-            child: _cardBody(card),
-          ),
-        ),
-        _bottom(card),
-      ],
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+      child: _cardBody(card),
     );
   }
 
@@ -285,94 +321,49 @@ class _StudySessionPageState extends State<StudySessionPage> {
   Widget _cardBody(StudyCard card) {
     final text = Theme.of(context).textTheme;
 
-    if (card.isNew) {
-      // 第一次见：先认一遍，不考。
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _badge('新词', AppColors.accent),
-          const SizedBox(height: 20),
-          _wordHead(card),
-          const SizedBox(height: 26),
-          _meaningBlock(card, showEcdict: true),
-          const SizedBox(height: 28),
-          Text(
-            '先记住它，学完今天所有新词后再回来考你一遍。',
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-          ),
-        ],
-      );
-    }
-
-    if (card.type == QuestionType.recall) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _badge(card.isRetest ? '今日重测' : '主动回忆', AppColors.textSecondary),
-          const SizedBox(height: 20),
-          _wordHead(card),
-          const SizedBox(height: 26),
-          if (_answered) _meaningBlock(card, showEcdict: true)
-          else
-            Text(
-              '想一下它的意思，再决定记不记得。',
-              style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
-            ),
-        ],
-      );
-    }
-
-    if (card.type == QuestionType.cnToEn) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _badge('中 → 英', AppColors.textSecondary),
-          const SizedBox(height: 20),
-          Text(
-            card.meaning,
-            style: text.headlineSmall?.copyWith(
-              height: 1.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 28),
-          for (var i = 0; i < card.options.length; i++) ...[
-            _optionTile(card, i, card.options[i]),
-            const SizedBox(height: 10),
-          ],
-          if (_answered) ...[
-            const SizedBox(height: 16),
-            _answerBlock(card),
-          ],
-        ],
-      );
-    }
-
-    // enToCn
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _badge('英 → 中', AppColors.textSecondary),
-        const SizedBox(height: 20),
+        Row(
+          children: [
+            _badge(card),
+            const Spacer(),
+            if (card.box > 0)
+              Text(
+                '箱 ${card.box}',
+                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              ),
+          ],
+        ),
+        const SizedBox(height: 26),
         _wordHead(card),
-        const SizedBox(height: 28),
-        for (var i = 0; i < card.options.length; i++) ...[
-          _optionTile(card, i, card.options[i]),
-          const SizedBox(height: 10),
-        ],
-        if (_answered) ...[
-          const SizedBox(height: 16),
-          _answerBlock(card),
+        const SizedBox(height: 34),
+        if (card.options.isEmpty)
+          _brokenCard()
+        else ...[
+          Text(
+            '选出正确的中文意思',
+            style: text.labelSmall?.copyWith(
+              color: AppColors.textTertiary,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < card.options.length; i++) ...[
+            _optionTile(i, card.options[i]),
+            const SizedBox(height: 10),
+          ],
         ],
       ],
     );
   }
 
-  Widget _badge(String label, Color color) {
+  Widget _badge(StudyCard card) {
+    final label = card.isNew ? '新词' : (card.isRetest ? '今日重测' : '复习');
     return Text(
       label,
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: color,
+            color: card.isNew ? AppColors.accent : AppColors.textSecondary,
             letterSpacing: 1.2,
           ),
     );
@@ -390,7 +381,7 @@ class _StudySessionPageState extends State<StudySessionPage> {
             letterSpacing: -0.5,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Row(
           children: [
             if (card.phonetic.isNotEmpty) ...[
@@ -422,90 +413,49 @@ class _StudySessionPageState extends State<StudySessionPage> {
                 ),
               ),
             ),
-            const Spacer(),
-            Text(
-              '箱 ${card.box}',
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-            ),
           ],
         ),
       ],
     );
   }
 
-  Widget _meaningBlock(StudyCard card, {bool showEcdict = false}) {
+  Widget _optionTile(int i, String label) {
     final text = Theme.of(context).textTheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('单词本原文', style: text.labelSmall?.copyWith(
-            color: AppColors.textTertiary,
-            letterSpacing: 1.2,
-          )),
-          const SizedBox(height: 6),
-          Text(
-            card.meaning.isEmpty ? '单词本没有这个词的释义' : card.meaning,
-            style: text.bodyMedium?.copyWith(height: 1.7),
-          ),
-          if (showEcdict && card.meaningEcdict.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text('词典补全', style: text.labelSmall?.copyWith(
-              color: AppColors.textTertiary,
-              letterSpacing: 1.2,
-            )),
-            const SizedBox(height: 6),
-            Text(
-              card.meaningEcdict,
-              style: text.bodySmall?.copyWith(
-                height: 1.7,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _optionTile(StudyCard card, int i, String label) {
-    final text = Theme.of(context).textTheme;
-    final isAnswer = i == card.answerIndex;
-    final isPicked = _selected == i;
+    final state = _progress.stateOf(i);
 
     var border = AppColors.divider;
     var bg = AppColors.surface;
     var fg = AppColors.textPrimary;
     double width = 0.5;
 
-    if (_answered) {
-      if (isAnswer) {
+    switch (state) {
+      case OptionState.correct:
         border = AppColors.known;
-        bg = AppColors.known.withValues(alpha: 0.12);
+        bg = AppColors.known.withValues(alpha: 0.14);
         fg = AppColors.known;
         width = 1;
-      } else if (isPicked) {
-        border = AppColors.unknown;
-        bg = AppColors.unknown.withValues(alpha: 0.12);
-        fg = AppColors.unknown;
-        width = 1;
-      } else {
+      case OptionState.wrong:
+        border = AppColors.unknown.withValues(alpha: 0.6);
+        bg = AppColors.unknown.withValues(alpha: 0.08);
         fg = AppColors.textTertiary;
-      }
+        width = 1;
+      case OptionState.dimmed:
+        fg = AppColors.textTertiary;
+      case OptionState.neutral:
+        break;
     }
 
+    final disabled = state == OptionState.wrong ||
+        state == OptionState.correct ||
+        state == OptionState.dimmed;
+
     return InkWell(
-      onTap: _answered ? null : () => _pick(i),
+      onTap: disabled ? null : () => _tap(i),
       borderRadius: BorderRadius.circular(12),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(12),
@@ -515,7 +465,11 @@ class _StudySessionPageState extends State<StudySessionPage> {
           children: [
             Text(
               String.fromCharCode(65 + i),
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(
+                color: state == OptionState.correct
+                    ? AppColors.known
+                    : AppColors.textTertiary,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -524,160 +478,51 @@ class _StudySessionPageState extends State<StudySessionPage> {
                 style: text.bodyMedium?.copyWith(color: fg, height: 1.5),
               ),
             ),
-            if (_answered && isAnswer)
-              const Icon(Icons.check_rounded, size: 17, color: AppColors.known),
-            if (_answered && isPicked && !isAnswer)
-              const Icon(Icons.close_rounded, size: 17, color: AppColors.unknown),
+            if (state == OptionState.correct)
+              const Icon(Icons.check_rounded, size: 18, color: AppColors.known),
+            if (state == OptionState.wrong)
+              const Icon(Icons.close_rounded, size: 16, color: AppColors.unknown),
           ],
         ),
       ),
     );
   }
 
-  Widget _answerBlock(StudyCard card) {
+  /// 释义缺失时的兜底：不记分、不阻塞，直接跳过。
+  Widget _brokenCard() {
     final text = Theme.of(context).textTheme;
-    final right = _selfVerdict ?? false;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            right ? '对了' : '不对',
-            style: text.titleSmall?.copyWith(
-              color: right ? AppColors.known : AppColors.unknown,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(card.meaning, style: text.bodyMedium?.copyWith(height: 1.7)),
-          if (card.meaningEcdict.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              card.meaningEcdict,
-              style: text.labelSmall?.copyWith(
-                color: AppColors.textSecondary,
-                height: 1.6,
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          InkWell(
-            onTap: () => _openDetail(card.wordKey),
-            child: Text(
-              '看词条详情 →',
-              style: text.labelSmall?.copyWith(color: AppColors.accent),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _bottom(StudyCard card) {
-    final text = Theme.of(context).textTheme;
-
-    if (_answered) {
-      return _bar(
-        child: FilledButton(
-          onPressed: _next,
-          child: const Text('继续'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '这个词没有可用释义，跳过。',
+          style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
         ),
-      );
-    }
-
-    if (card.isNew) {
-      return _bar(
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => _answer(false),
-                child: const Text('不认识'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: FilledButton(
-                onPressed: () => _answer(true),
-                child: const Text('记住了'),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (card.type == QuestionType.recall) {
-      return _bar(
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => _verdict(false),
-                child: const Text('没想起来'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: FilledButton(
-                onPressed: () => _verdict(true),
-                child: const Text('想起来了'),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return _bar(
-      child: Text(
-        '选一个',
-        textAlign: TextAlign.center,
-        style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-      ),
-    );
-  }
-
-  Widget _bar({required Widget child}) {
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
-        ),
-        child: child,
-      ),
+        const SizedBox(height: 16),
+        OutlinedButton(onPressed: _next, child: const Text('跳过')),
+      ],
     );
   }
 
   Widget _summary() {
     final text = Theme.of(context).textTheme;
-    final total = _correctCount + _wrongCount;
-    final rate = total == 0 ? 0 : (_correctCount * 100 / total).round();
+    final total = _firstRight + _firstWrong;
+    final rate = total == 0 ? 0 : (_firstRight * 100 / total).round();
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('这一轮结束了', style: text.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            )),
+            Text('这一轮结束了',
+                style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 20),
             _summaryRow('新词', '$_newDone'),
             _summaryRow('复习', '$_reviewDone'),
-            _summaryRow('答对', '$_correctCount'),
-            _summaryRow('答错', '$_wrongCount'),
+            _summaryRow('首次答对', '$_firstRight'),
+            _summaryRow('首次答错', '$_firstWrong'),
             _summaryRow('正确率', '$rate%'),
             const SizedBox(height: 24),
             SizedBox(
@@ -699,9 +544,8 @@ class _StudySessionPageState extends State<StudySessionPage> {
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
-          Text(label, style: text.bodyMedium?.copyWith(
-            color: AppColors.textSecondary,
-          )),
+          Text(label,
+              style: text.bodyMedium?.copyWith(color: AppColors.textSecondary)),
           const Spacer(),
           Text(value, style: text.titleSmall),
         ],

@@ -1,24 +1,9 @@
 import '../study/leitner.dart';
 
-/// 三种题型。新词第一次见不进题型轮换，先用「认词卡」过一遍。
-enum QuestionType {
-  /// 给英文，选中文释义。
-  enToCn('英 → 中'),
-
-  /// 给中文释义，选英文单词。
-  cnToEn('中 → 英'),
-
-  /// 只给单词，先自己回忆，再自评想没想起来。
-  recall('回忆');
-
-  const QuestionType(this.label);
-
-  final String label;
-
-  String get code => name;
-}
-
 /// 会话里的一张卡。
+///
+/// v0.6.0 起只有一种形态：上面单词 + 音标 + 发音，下面四个中文意思。
+/// 新词、复习、当日重测都用同一套，不再分题型。
 class StudyCard {
   const StudyCard({
     required this.wordKey,
@@ -29,7 +14,6 @@ class StudyCard {
     required this.box,
     required this.isNew,
     required this.isRetest,
-    required this.type,
     required this.options,
     required this.answerIndex,
   });
@@ -38,35 +22,25 @@ class StudyCard {
   final String word;
   final String phonetic;
 
-  /// 中文释义（单词本原文，取首句）。
+  /// 正确选项文本（中文释义，取首句）。
   final String meaning;
 
-  /// 词典补全释义，答完才展示。
+  /// 词典补全释义。卡片上不显示，只给详情页兜底。
   final String meaningEcdict;
 
   final int box;
 
-  /// 第一次学这个词 → 认词卡，不设选项。
+  /// 第一次学这个词。
   final bool isNew;
 
   /// 今日重测（答错后当天再考，或新词当天收尾复习）。
   final bool isRetest;
 
-  final QuestionType type;
-
-  /// 四选一的选项。认词卡与回忆卡为空。
+  /// 四个选项，顺序已打乱。
   final List<String> options;
 
-  /// 正确选项下标。没有选项时为 -1。
+  /// 正确选项下标。
   final int answerIndex;
-
-  bool get hasOptions => options.isNotEmpty;
-
-  /// 卡面主文本：给英文的题型显示单词，给中文的题型显示释义。
-  String get prompt => type == QuestionType.cnToEn ? meaning : word;
-
-  /// 卡面副文本：音标只在给英文时显示。
-  String get promptSub => type == QuestionType.cnToEn ? '' : phonetic;
 }
 
 /// 一次学习会话。

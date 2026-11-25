@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 
 import '../db/app_database.dart';
 import '../models/word_detail.dart';
+import '../study/near_words.dart';
 
 /// 词条详情的数据装配。
 ///
@@ -157,8 +158,8 @@ class DetailDao {
       final w = r['word'] as String;
       // 派生词不是形近词：eliminate → eliminated / eliminator、sketch → sketchy
       // 这类是同一个词的变形或派生，放在「形近词」里只会误导。
-      if (_isDerived(key, w)) continue;
-      final d = _distance(key, w, cap: 3);
+      if (isDerived(key, w)) continue;
+      final d = editDistance(key, w, cap: 3);
       if (d <= 0 || d > 3) continue;
       final gloss = ((r['translation'] as String?) ?? '').split('\n').first.trim();
       scored.add((
@@ -182,39 +183,6 @@ class DetailDao {
   }
 
   static int _frqRank(int frq) => frq <= 0 ? 999999 : frq;
-
-  /// 判断 b 是不是 a 的变形/派生（互为前缀且长度接近）。
-  static bool _isDerived(String a, String b) {
-    if (a == b) return true;
-    final short = a.length <= b.length ? a : b;
-    final long = a.length <= b.length ? b : a;
-    if (!long.startsWith(short)) return false;
-    return long.length - short.length <= 4;
-  }
-
-  /// Levenshtein 距离，超过 [cap] 立刻返回 cap + 1（省时间）。
-  static int _distance(String a, String b, {int cap = 3}) {
-    if ((a.length - b.length).abs() > cap) return cap + 1;
-    final prev = List<int>.generate(b.length + 1, (i) => i);
-    final cur = List<int>.filled(b.length + 1, 0);
-    for (var i = 1; i <= a.length; i++) {
-      cur[0] = i;
-      var rowMin = cur[0];
-      for (var j = 1; j <= b.length; j++) {
-        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
-        var v = prev[j - 1] + cost;
-        if (prev[j] + 1 < v) v = prev[j] + 1;
-        if (cur[j - 1] + 1 < v) v = cur[j - 1] + 1;
-        cur[j] = v;
-        if (v < rowMin) rowMin = v;
-      }
-      if (rowMin > cap) return cap + 1;
-      for (var j = 0; j <= b.length; j++) {
-        prev[j] = cur[j];
-      }
-    }
-    return prev[b.length];
-  }
 
   /// 星标开关。没有学习记录时补一条空壳（`started = 0`，不算学过）。
   ///

@@ -5,7 +5,9 @@ import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 import '../../app/app_defaults.dart';
 import '../db/app_database.dart';
 import '../models/study_card.dart';
+import '../study/choice_options.dart';
 import '../study/leitner.dart';
+import '../study/word_lexicon.dart';
 
 /// 今日概况。学习页顶部卡片读这个。
 class TodayStats {
@@ -280,29 +282,21 @@ class StudyDao {
       );
     }
 
-    // 干扰项一次性取一批，别在循环里查库。
-    final pool = await db.rawQuery(
-      '''
-      SELECT word_key, word, meaning_pdf, meaning_ecdict
-      FROM my_words
-      ORDER BY RANDOM()
-      LIMIT 260
-      ''',
-    );
+    // 干扰项要算形近词，先把词典读进内存（进程内只读一次）。
+    final lex = await WordLexicon.load(db);
+    final rng = math.Random();
 
     final retestCount =
         reviewRows.where((r) => ((r['retest'] as int?) ?? 0) == 1).length;
 
     final reviews = reviewRows.map((r) {
-      final attempts = ((r['correct_count'] as int?) ?? 0) +
-          ((r['wrong_count'] as int?) ?? 0);
       return _card(
         row: r,
         box: (r['box'] as int?) ?? 0,
         isNew: false,
         isRetest: ((r['retest'] as int?) ?? 0) == 1,
-        attempts: attempts,
-        pool: pool,
+        lex: lex,
+        rng: rng,
       );
     }).toList();
 
@@ -312,8 +306,8 @@ class StudyDao {
         box: 0,
         isNew: true,
         isRetest: false,
-        attempts: 0,
-        pool: pool,
+        lex: lex,
+        rng: rng,
       );
     }).toList();
 
@@ -423,7 +417,7 @@ class StudyDao {
         'word_key': card.wordKey,
         'at': nowMs,
         'correct': correct ? 1 : 0,
-        'question_type': card.type.code,
+        'question_type': 'choice',
       });
 
       return AnswerResult(
@@ -436,101 +430,36 @@ class StudyDao {
     });
   }
 
-  /// 装配一张卡：定题型、定选项。
+  /// 装配一张卡：单词 + 四个中文选项。
+  ///
+  /// 干扰项优先取形近词（编辑距离 ≤3，和 v0.4.0 详情页同一套算法），不够再
+  /// 用同批 820 词、同首字母的词补。选项每次现洗，所以同一个词的当日重测
+  /// 卡位置会变，靠记「刚才点第二个」蒙不到。
   StudyCard _card({
     required Map<String, Object?> row,
     required int box,
     required bool isNew,
     required bool isRetest,
-    required int attempts,
-    required List<Map<String, Object?>> pool,
+    required WordLexicon lex,
+    required math.Random rng,
   }) {
     final key = row['word_key'] as String;
     final word = (row['word'] as String?) ?? key;
     final pdf = ((row['meaning_pdf'] as String?) ?? '').trim();
     final ecdict = ((row['meaning_ecdict'] as String?) ?? '').trim();
-    final meaning = _shortMeaning(pdf.isNotEmpty ? pdf : ecdict);
+    final meaning = shortGloss(pdf.isNotEmpty ? pdf : ecdict);
 
-    var type = QuestionType.values[(_stableHash(key) + attempts) % 3];
-    // 中文释义为空时没法出「中 → 英」。
-    if (meaning.isEmpty && type == QuestionType.cnToEn) {
-      type = QuestionType.enToCn;
-    }
-
-    // 认词卡：第一次见，先认一遍，不考。
-    if (isNew) {
-      return StudyCard(
-        wordKey: key,
-        word: word,
-        phonetic: ((row['phonetic'] as String?) ?? '').trim(),
-        meaning: meaning,
-        meaningEcdict: ecdict,
-        box: 0,
-        isNew: true,
-        isRetest: false,
-        type: QuestionType.recall,
-        options: const [],
-        answerIndex: -1,
-      );
-    }
-
-    if (type == QuestionType.recall || meaning.isEmpty) {
-      return StudyCard(
-        wordKey: key,
-        word: word,
-        phonetic: ((row['phonetic'] as String?) ?? '').trim(),
-        meaning: meaning,
-        meaningEcdict: ecdict,
-        box: box,
-        isNew: false,
-        isRetest: isRetest,
-        type: QuestionType.recall,
-        options: const [],
-        answerIndex: -1,
-      );
-    }
-
-    final wantMeaning = type == QuestionType.enToCn;
-    final correctText = wantMeaning ? meaning : word;
-    final others = <String>[];
-    for (final p in pool) {
-      if (others.length >= 3) break;
-      final pk = p['word_key'] as String;
-      if (pk == key) continue;
-      final text = wantMeaning
-          ? _shortMeaning(((p['meaning_pdf'] as String?) ?? '').trim().isNotEmpty
-              ? (p['meaning_pdf'] as String)
-              : ((p['meaning_ecdict'] as String?) ?? ''))
-          : ((p['word'] as String?) ?? pk);
-      if (text.isEmpty || text == correctText) continue;
-      if (others.contains(text)) continue;
-      others.add(text);
-    }
-    // 干扰项凑不齐就退回回忆卡，宁可少一道选择题，不出 3 个选项的选择题。
-    if (others.length < 3) {
-      return StudyCard(
-        wordKey: key,
-        word: word,
-        phonetic: ((row['phonetic'] as String?) ?? '').trim(),
-        meaning: meaning,
-        meaningEcdict: ecdict,
-        box: box,
-        isNew: false,
-        isRetest: isRetest,
-        type: QuestionType.recall,
-        options: const [],
-        answerIndex: -1,
-      );
-    }
-
-    final options = List<String>.filled(4, '');
-    final at = _stableHash('$key#opt') % 4;
-    options[at] = correctText;
-    var oi = 0;
-    for (var i = 0; i < 4; i++) {
-      if (i == at) continue;
-      options[i] = others[oi++];
-    }
+    final batch = List<String>.of(lex.batchGlosses)..shuffle(rng);
+    final choice = ChoiceOptions.build(
+      correct: meaning,
+      nearMeanings: lex.near(key).map((e) => e.gloss),
+      fallbackMeanings: [
+        ...lex.sampleInitial(key, rng).map((e) => e.gloss),
+        ...batch,
+        ...lex.sampleAny(rng).map((e) => e.gloss),
+      ],
+      rng: rng,
+    );
 
     return StudyCard(
       wordKey: key,
@@ -539,29 +468,41 @@ class StudyDao {
       meaning: meaning,
       meaningEcdict: ecdict,
       box: box,
-      isNew: false,
+      isNew: isNew,
       isRetest: isRetest,
-      type: type,
-      options: options,
-      answerIndex: at,
+      options: choice?.options ?? const [],
+      answerIndex: choice?.answerIndex ?? -1,
     );
   }
 
-  /// 选项里只放一个义项：太长读起来费劲，取第一个分句。
-  static String _shortMeaning(String raw) {
-    final first = raw.split('\n').first.trim();
-    if (first.isEmpty) return '';
-    final cut = first.split(RegExp(r'[；;]')).first.trim();
-    final text = cut.isEmpty ? first : cut;
-    return text.length > 26 ? '${text.substring(0, 26)}…' : text;
-  }
-
-  /// 稳定的字符串散列。不用 String.hashCode —— 那个跨版本不保证一致。
-  static int _stableHash(String s) {
-    var h = 0;
-    for (final c in s.codeUnits) {
-      h = (h * 31 + c) & 0x7fffffff;
-    }
-    return h;
+  /// 重出一张卡，当日重测用。
+  ///
+  /// 会话页不自己复制旧卡的选项 —— 复制出来的选项位置和上一张一模一样，
+  /// 记位置就能蒙对。这里回库重读、重算干扰项、重洗顺序。
+  Future<StudyCard?> rebuildCard(String wordKey) async {
+    final db = await AppDatabase.open();
+    final rows = await db.rawQuery(
+      '''
+      SELECT m.word_key, m.word, m.phonetic, m.meaning_pdf, m.meaning_ecdict,
+             COALESCE(r.box, 0) AS box
+      FROM my_words m
+      LEFT JOIN study_record r ON r.word_key = m.word_key
+      WHERE m.word_key = ?
+      LIMIT 1
+      ''',
+      [wordKey],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    final lex = await WordLexicon.load(db);
+    return _card(
+      row: row,
+      box: (row['box'] as int?) ?? 0,
+      isNew: false,
+      isRetest: true,
+      lex: lex,
+      rng: math.Random(),
+    );
   }
 }
+

@@ -9,7 +9,7 @@ import 'study_session_page.dart';
 /// 学习页。
 ///
 /// 顶部卡片读本地 SQLite 的真实记录：今天学了多少新词 / 今日配额、
-/// 到期待复习、今天答错次数。点「开始学习」进会话页（认词 + 三题型 + 重测）。
+/// 到期待复习、今天答错次数。点「开始学习」进会话页（四选一 + 当日重测）。
 class StudyPage extends StatefulWidget {
   const StudyPage({super.key});
 
