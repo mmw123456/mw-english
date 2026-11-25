@@ -32,3 +32,6 @@ _source/__pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 原始词表 PDF（用户私有资料，不入库）
+_source/*.pdf
