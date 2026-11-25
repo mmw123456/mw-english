@@ -216,7 +216,10 @@ class DetailDao {
     return prev[b.length];
   }
 
-  /// 星标开关。没有学习记录时补一条（箱位 0，等于「还没学」）。
+  /// 星标开关。没有学习记录时补一条空壳（`started = 0`，不算学过）。
+  ///
+  /// `first_seen_at` 写 0 表示「还没真正开始学」，等第一次答题时再改成当时时间，
+  /// 否则单纯加个星标就会被算进当天的「已学新词」。
   Future<bool> toggleStar(String wordKey) async {
     final db = await AppDatabase.open();
     final key = wordKey.trim().toLowerCase();
@@ -235,8 +238,9 @@ class DetailDao {
           'word_key': key,
           'box': 0,
           'due_at': now,
-          'first_seen_at': now,
+          'first_seen_at': 0,
           'starred': 1,
+          'started': 0,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );

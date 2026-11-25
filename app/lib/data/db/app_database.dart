@@ -32,7 +32,8 @@ class AppDatabase {
   /// 用户表结构版本，与 `PRAGMA user_version` 对应。
   ///
   /// 2 = 增加 `synonyms`、`user_added_words`（v0.4.0）。
-  static const int _schemaVersion = 2;
+  /// 3 = `study_record` 增加 `started` / `retest` / `peak_box`（v0.5.0）。
+  static const int _schemaVersion = 3;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -70,10 +71,39 @@ class AppDatabase {
       path,
       version: _schemaVersion,
       onCreate: (db, version) => _createUserTables(db),
-      onUpgrade: (db, oldVersion, newVersion) => _createUserTables(db),
+      onUpgrade: (db, oldVersion, newVersion) => _migrate(db, oldVersion),
     );
     await _seedSynonyms(db);
     return db;
+  }
+
+  /// 升级：先补齐可能缺的表，再补 3 版新增的列。
+  ///
+  /// `CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列，所以老库必须走 ALTER。
+  /// 从 assets 拷来的库 user_version 是 0，study_record 还不存在，
+  /// 走的是「建表」分支，ALTER 会因为列已存在而自动跳过。
+  static Future<void> _migrate(Database db, int oldVersion) async {
+    await _createUserTables(db);
+    if (oldVersion >= _schemaVersion) return;
+
+    final cols = (await db.rawQuery('PRAGMA table_info(study_record)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!cols.contains('started')) {
+      await db.execute(
+        'ALTER TABLE study_record ADD COLUMN started INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!cols.contains('retest')) {
+      await db.execute(
+        'ALTER TABLE study_record ADD COLUMN retest INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!cols.contains('peak_box')) {
+      await db.execute(
+        'ALTER TABLE study_record ADD COLUMN peak_box INTEGER NOT NULL DEFAULT 0',
+      );
+    }
   }
 
   static Future<void> _ensureAssetCopied(String dir, String path) async {
@@ -102,7 +132,10 @@ class AppDatabase {
         first_seen_at INTEGER NOT NULL,
         last_seen_at  INTEGER,
         starred       INTEGER NOT NULL DEFAULT 0,
-        killed        INTEGER NOT NULL DEFAULT 0
+        killed        INTEGER NOT NULL DEFAULT 0,
+        started       INTEGER NOT NULL DEFAULT 0,
+        retest        INTEGER NOT NULL DEFAULT 0,
+        peak_box      INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute(

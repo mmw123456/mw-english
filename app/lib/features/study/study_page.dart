@@ -4,11 +4,12 @@ import '../../app/app_defaults.dart';
 import '../../app/theme/app_colors.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
+import 'study_session_page.dart';
 
 /// 学习页。
 ///
-/// 顶部卡片读本地 SQLite 的今日统计：今日已学新词 / 每日目标 30、
-/// 待复习、今日答错。卡片流与 Leitner 调度在 P0 第 4 步接入。
+/// 顶部卡片读本地 SQLite 的真实记录：今天学了多少新词 / 今日配额、
+/// 到期待复习、今天答错次数。点「开始学习」进会话页（认词 + 三题型 + 重测）。
 class StudyPage extends StatefulWidget {
   const StudyPage({super.key});
 
@@ -51,6 +52,16 @@ class _StudyPageState extends State<StudyPage> {
     }
   }
 
+  Future<void> _start({required bool onlyReview}) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => StudySessionPage(onlyReview: onlyReview),
+      ),
+    );
+    if (!mounted) return;
+    if (changed != false) _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -78,15 +89,25 @@ class _StudyPageState extends State<StudyPage> {
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
           children: [
             _TodayCard(stats: _stats, loading: _loading),
+            if (_stats.reduced) ...[
+              const SizedBox(height: 12),
+              _LapseNotice(stats: _stats),
+            ],
             const SizedBox(height: 20),
             FilledButton(
-              onPressed: () => _notReady(context),
+              onPressed: _loading ? null : () => _start(onlyReview: false),
               child: const Text('开始学习'),
             ),
             const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: () => _notReady(context),
-              child: const Text('复习待复习'),
+              onPressed: _loading || _stats.dueReview == 0
+                  ? null
+                  : () => _start(onlyReview: true),
+              child: Text(
+                _stats.dueReview == 0
+                    ? '没有待复习'
+                    : '只复习待复习 ${_stats.dueReview} 词',
+              ),
             ),
             const SizedBox(height: 32),
             _StatsRow(
@@ -95,30 +116,26 @@ class _StudyPageState extends State<StudyPage> {
               total: _myCount,
             ),
             const SizedBox(height: 32),
-            const _SectionLabel('接下来'),
+            const _SectionLabel('怎么排的'),
             const SizedBox(height: 12),
-            const _PlanTile(
-              index: 1,
-              title: '学习卡片',
-              desc: '主动回忆 + 三题型轮换',
+            const _RuleNote(
+              '六箱间隔 1 / 2 / 4 / 7 / 15 / 30 天。答对升一箱，答错降一箱'
+              '（不归零，已到 4 箱以上的词最低只落到 3 箱）。'
+              '新词要连续答对 3 次才会进入 3 箱以上。',
             ),
-            const _PlanTile(
-              index: 2,
-              title: 'Leitner 调度',
-              desc: '六箱分箱，答错降一箱，熟词保护',
+            const SizedBox(height: 10),
+            const _RuleNote(
+              '当天答错的词当天再考一次，考过才回到正常间隔；当天新学的词'
+              '在学完后也再考一次，不等明天。单日复习上限 150 词，多出来的往后顺延。',
+            ),
+            const SizedBox(height: 10),
+            const _RuleNote(
+              '断档 3 天以上：新词减半、复习排前面；7 天以上：新词按断档天数摊薄。',
             ),
           ],
         ),
       ),
     );
-  }
-
-  void _notReady(BuildContext context) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('学习流程在 P0 第 4 步接入，当前是骨架')),
-      );
   }
 }
 
@@ -131,9 +148,9 @@ class _TodayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    const target = AppDefaults.dailyNewWordTarget;
+    final target = stats.newTarget <= 0 ? AppDefaults.dailyNewWordTarget : stats.newTarget;
     final done = stats.newLearned;
-    final ratio = (done / target).clamp(0.0, 1.0);
+    final ratio = target == 0 ? 0.0 : (done / target).clamp(0.0, 1.0);
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -148,7 +165,7 @@ class _TodayCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('今日', style: text.labelMedium),
+              Text('今日新词', style: text.labelMedium),
               Text('目标 $target 词', style: text.labelSmall),
             ],
           ),
@@ -183,6 +200,36 @@ class _TodayCard extends StatelessWidget {
               const SizedBox(width: 28),
               _Metric(label: '答错', value: '${stats.wrongToday}'),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LapseNotice extends StatelessWidget {
+  const _LapseNotice({required this.stats});
+
+  final TodayStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceMuted,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.schedule_rounded, size: 15, color: AppColors.starred),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '断档 ${stats.gapDays} 天，今天新词降到 ${stats.newTarget} 个，先把复习清掉。',
+              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
+            ),
           ),
         ],
       ),
@@ -286,53 +333,19 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-class _PlanTile extends StatelessWidget {
-  const _PlanTile({
-    required this.index,
-    required this.title,
-    required this.desc,
-  });
+class _RuleNote extends StatelessWidget {
+  const _RuleNote(this.text);
 
-  final int index;
-  final String title;
-  final String desc;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 22,
-            height: 22,
-            alignment: Alignment.center,
-            margin: const EdgeInsets.only(top: 1),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceMuted,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Text(
-              '$index',
-              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
-            ),
+    return Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            height: 1.7,
+            color: AppColors.textSecondary,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: text.titleSmall),
-                const SizedBox(height: 2),
-                Text(desc, style: text.bodySmall),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

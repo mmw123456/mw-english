@@ -15,7 +15,7 @@
 | 阶段 2：主题 + 4 Tab 骨架 | 完成 |
 | 阶段 3：词库接入（820 词 / 43,350 词典） | 完成 |
 | 阶段 3.5：词条详情整页 v0.4.0（变形 / 词根 / 近义词 / 形近词 / 自加词 / 遮盖 / 随机） | 完成 |
-| 阶段 4：学习卡片 + Leitner 调度 | 未开始 |
+| 阶段 4：学习卡片 + 三题型 + Leitner 调度 v0.5.0 | 完成 |
 
 P0 目标只做一件事：能背单词。骨架、主题、SQLite、卡片、三题型、Leitner 调度、真机实测。
 AI 文章、查词、PDF 导入、统计、拼写留到 P1 之后。
@@ -28,11 +28,13 @@ app/                        Flutter 工程
   lib/app/app.dart          MaterialApp
   lib/app/theme/            深色极简主题（颜色 + ThemeData）
   lib/app/shell/            4 Tab 容器，IndexedStack 保状态
-  lib/features/study/       学习页
+  lib/features/study/       学习页 + 学习会话（认词 / 三题型 / 当日重测）
   lib/features/words/       词库页 + 词条详情整页
   lib/features/reading/     阅读页（P2 占位）
   lib/features/profile/     我的页（设置占位）
-  lib/data/dao/             word_dao（词库）/ detail_dao（详情装配）/ settings_dao / study_dao
+  lib/data/dao/             word_dao（词库）/ detail_dao（详情装配）/ settings_dao / study_dao（会话与作答）
+  lib/data/study/           leitner.dart —— 六箱规则纯函数（升降箱 / 熟词保护 / 断档配额）
+  lib/data/models/          word_entry / word_detail / study_card
   lib/data/morphology/      root_whitelist.dart —— 513 条前后缀精确白名单
   lib/data/tts/             系统 TTS 发音（MethodChannel，无第三方插件）
   assets/fonts/             NotoSansSC Regular/Bold 官方 OTF（各 16–17 MB）
@@ -53,6 +55,7 @@ _source/                    数据处理脚本
    topup_synonyms.py        不足 2 个的词补生成
    curate_synonyms.py       16 个硬词人工定稿（删上义词/词形变化）
    check_sql_v040.py        真实词库上验证 SQL、形近词算法、变形解析
+   check_sql_v050.py        真实词库上验证调度 SQL（新词池 / 重测 / 150 上限 / 索引）
    api_push.py              网络受限时的推送脚本（见下）
    release.py               建 Release + 上传 APK（走 REST API）
    build_release.sh         一键出 release APK（校验 ASCII 路径后直接构建）
