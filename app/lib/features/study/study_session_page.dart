@@ -164,8 +164,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
     }
   }
 
-  /// 进详情整页，出来就下一张 —— 「下一个」按钮和上滑都只是关掉详情页，
-  /// 由这里统一推进，所以按返回键退出详情也不会卡在同一张卡上。
+  /// 进详情整页，出来就下一张 —— 「下一个」按钮和系统返回键都只是关掉
+  /// 详情页，由这里统一推进，所以按返回键退出详情也不会卡在同一张卡上。
+  /// v0.6.1 去掉了上滑触发（详情页内容照常滚动）。
   Future<void> _openDetailThenNext(StudyCard card) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -349,12 +350,39 @@ class _StudySessionPageState extends State<StudySessionPage> {
             ),
           ),
           const SizedBox(height: 12),
-          for (var i = 0; i < card.options.length; i++) ...[
-            _optionTile(i, card.options[i]),
-            const SizedBox(height: 10),
-          ],
+          _optionGrid(card),
         ],
       ],
+    );
+  }
+
+  /// 2×2 四宫格（v0.6.1）。顺序仍是 A/B/C/D 从左到右、从上到下，
+  /// 每行用 IntrinsicHeight 让同行两格等高，长释义换行时不留半截边框。
+  Widget _optionGrid(StudyCard card) {
+    final n = card.options.length;
+    final rows = <Widget>[];
+    for (var i = 0; i < n; i += 2) {
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _optionTile(i, card.options[i])),
+              const SizedBox(width: 10),
+              Expanded(
+                child: i + 1 < n
+                    ? _optionTile(i + 1, card.options[i + 1])
+                    : const SizedBox(),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (i + 2 < n) rows.add(const SizedBox(height: 10));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
     );
   }
 
@@ -455,7 +483,8 @@ class _StudySessionPageState extends State<StudySessionPage> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        constraints: const BoxConstraints(minHeight: 76),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(12),

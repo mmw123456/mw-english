@@ -27,10 +27,11 @@ class WordDetailPage extends StatefulWidget {
   final String wordKey;
   final String? displayWord;
 
-  /// 从学习会话里进来时置 true：底部出现「下一个」，上滑也能走。
+  /// 从学习会话里进来时置 true：底部出现「下一个」。
   ///
-  /// 两种手势都只是关掉本页，由会话页在 push 返回后推进到下一张卡 ——
-  /// 这样按系统返回键退出，也不会卡在已经答完的卡上。
+  /// 点按钮或按系统返回键都只是关掉本页，由会话页在 push 返回后推进到
+  /// 下一张卡 —— 这样退出详情不会卡在已经答完的卡上。
+  /// v0.6.1 去掉了上滑触发，详情页内容照常上下滚动。
   final bool showNext;
 
   @override
@@ -48,7 +49,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
   bool _masked = false;
   final Set<String> _revealed = <String>{};
 
-  /// 上滑触发过一次就别再触发（一次会话里同一张卡只走一步）。
+  /// 已经点过「下一个」，防止返回动画期间重复 pop。
   bool _leaving = false;
 
   @override
@@ -185,7 +186,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     );
   }
 
-  /// 学习会话里的「下一个」。上滑到底再上滑等同于点它。
+  /// 学习会话里的「下一个」。v0.6.1 起只保留按钮，上滑不再触发。
   Widget _nextBar() {
     return SafeArea(
       top: false,
@@ -194,24 +195,12 @@ class _WordDetailPageState extends State<WordDetailPage> {
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _requestNext,
-                child: const Text('下一个'),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '或上滑进入下一张卡',
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.textTertiary,
-                  ),
-            ),
-          ],
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _requestNext,
+            child: const Text('下一个'),
+          ),
         ),
       ),
     );
@@ -241,7 +230,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     }
 
     final root = kRootWhitelist[d.wordKey];
-    final list = ListView(
+    return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 40),
       children: [
@@ -359,19 +348,6 @@ class _WordDetailPageState extends State<WordDetailPage> {
         const SizedBox(height: 32),
         _actionButton(d),
       ],
-    );
-
-    if (!widget.showNext) return list;
-    // 上滑进下一张：已经滑到底还继续往上拖（overscroll）就算一记。
-    return NotificationListener<OverscrollNotification>(
-      onNotification: (n) {
-        if (n.overscroll > 6) {
-          _requestNext();
-          return true;
-        }
-        return false;
-      },
-      child: list,
     );
   }
 
