@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mw_english/app/theme/app_theme.dart';
 import 'package:mw_english/data/dao/detail_dao.dart';
 import 'package:mw_english/data/morphology/root_whitelist.dart';
+import 'package:mw_english/features/words/word_detail_page.dart';
 
 /// 这里只测纯函数：解析与数据表本身。
 /// 需要 SQLite 的部分（详情装配、形近词）在真机上验，测试环境没有 platform channel。
@@ -45,5 +48,18 @@ void main() {
   test('词根白名单：拆解成分的显示文本带对连字符', () {
     final analysis = kRootWhitelist['transmit']!;
     expect(analysis.parts.first.label.endsWith('-'), isTrue);
+  });
+
+  testWidgets('详情页在无数据库时走错误态，不白屏', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: const WordDetailPage(wordKey: 'transmit'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 测试环境没有 sqflite platform channel，应落到「词库打不开」
+    expect(find.text('词库打不开'), findsOneWidget);
   });
 }
