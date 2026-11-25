@@ -14,6 +14,7 @@
 | 阶段 1：构建环境搭建 + 可跑通 APK | 完成 |
 | 阶段 2：主题 + 4 Tab 骨架 | 完成 |
 | 阶段 3：词库接入（820 词 / 43,350 词典） | 完成 |
+| 阶段 3.5：词条详情整页 v0.4.0（变形 / 词根 / 近义词 / 形近词 / 自加词 / 遮盖 / 随机） | 完成 |
 | 阶段 4：学习卡片 + Leitner 调度 | 未开始 |
 
 P0 目标只做一件事：能背单词。骨架、主题、SQLite、卡片、三题型、Leitner 调度、真机实测。
@@ -28,22 +29,32 @@ app/                        Flutter 工程
   lib/app/theme/            深色极简主题（颜色 + ThemeData）
   lib/app/shell/            4 Tab 容器，IndexedStack 保状态
   lib/features/study/       学习页
-  lib/features/words/       词库页
-  lib/features/reading/     阅读页
-  lib/features/profile/     我的页
+  lib/features/words/       词库页 + 词条详情整页
+  lib/features/reading/     阅读页（P2 占位）
+  lib/features/profile/     我的页（设置占位）
+  lib/data/dao/             word_dao（词库）/ detail_dao（详情装配）/ settings_dao / study_dao
+  lib/data/morphology/      root_whitelist.dart —— 513 条前后缀精确白名单
+  lib/data/tts/             系统 TTS 发音（MethodChannel，无第三方插件）
   assets/fonts/             NotoSansSC Regular/Bold 官方 OTF（各 16–17 MB）
   assets/db/                dict.sqlite 副本，供打包
+  assets/data/              synonyms.json，近义词数据，首次启动灌进 synonyms 表
   android/                  包名 com.mwenglish.app / minSdk 24 / targetSdk 36
 assets/db/dict.sqlite       离线词典，43,350 词 / 5.5 MB
 data/words_820.csv          820 词终表（序号、单词、音标、PDF 释义、ECDICT 释义、词根）
-data/words_820_preview.html 可搜索的数据核对页
+data/synonyms.json          近义词定稿数据（814 词 / 2463 条）
+data/synonyms_preview.md    近义词核对表（820 行，逐条可查）
 _source/                    数据处理脚本
    parse_pdf.py             PDF 抽词
    clean.py                 释义清洗
    match.py                 ECDICT 覆盖率核对
    repair.py                修 PDF 断词
    build_dataset.py         生成 CSV + dict.sqlite
+   gen_synonyms.py          DeepSeek 批量生成近义词（Key 只读环境变量）
+   topup_synonyms.py        不足 2 个的词补生成
+   curate_synonyms.py       16 个硬词人工定稿（删上义词/词形变化）
+   check_sql_v040.py        真实词库上验证 SQL、形近词算法、变形解析
    api_push.py              网络受限时的推送脚本（见下）
+   release.py               建 Release + 上传 APK（走 REST API）
    build_release.sh         一键出 release APK（校验 ASCII 路径后直接构建）
    fix_paths.py             旧父目录路径批量替换（迁移用，一次性）
    fonts/convert.py         woff2 → ttf（旧方案，已改用官方 OTF）
