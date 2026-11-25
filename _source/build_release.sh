@@ -18,13 +18,18 @@ if [[ "$PROJ" =~ [^\x00-\x7F] ]]; then
   echo "项目路径含非 ASCII 字符，需经英文路径构建：$PROJ"
   echo "同步到 $BUILD_DIR ..."
   mkdir -p "$BUILD_DIR"
-  # 只同步源码，跳过构建产物与缓存
-  if command -v robocopy.exe >/dev/null 2>&1; then
-    robocopy.exe "$(cygpath -w "$PROJ/app")" "$(cygpath -w "$BUILD_DIR")" \
-      /E /XD build .dart_tool .gradle /NFL /NDL /NJH /NJS /NP >/dev/null || true
-  else
-    rsync -a --delete --exclude build --exclude .dart_tool --exclude .gradle \
-      "$PROJ/app/" "$BUILD_DIR/"
+  # 注意：不要用 robocopy —— 经 bash 传中文路径会编码错误且静默失败，
+  # 结果目标目录一直是旧的，构建产出看似成功但内容没更新。
+  # 源码目录整体替换，避免旧文件残留（如上一版字体）。
+  rm -rf "$BUILD_DIR/lib" "$BUILD_DIR/assets" "$BUILD_DIR/test"
+  cp -r "$PROJ/app/lib" "$PROJ/app/assets" "$BUILD_DIR/"
+  cp "$PROJ/app/pubspec.yaml" "$PROJ/app/pubspec.lock" "$BUILD_DIR/"
+  [[ -d "$PROJ/app/test" ]] && cp -r "$PROJ/app/test" "$BUILD_DIR/"
+
+  # 校验同步结果，防止再次静默失配
+  if ! diff -rq "$PROJ/app/lib" "$BUILD_DIR/lib" >/dev/null; then
+    echo "同步校验失败：$BUILD_DIR/lib 与源码不一致" >&2
+    exit 1
   fi
 else
   BUILD_DIR="$PROJ/app"

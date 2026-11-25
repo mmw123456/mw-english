@@ -19,8 +19,16 @@ AI 文章、查词、PDF 导入、统计、拼写留到 P1 之后。
 
 ```
 app/                        Flutter 工程
-  lib/main.dart             入口（当前为默认计数器，待替换）
-  assets/fonts/             NotoSansSC Regular/Bold（woff2 转 ttf，各约 2.0 MB）
+  lib/main.dart             入口：状态栏样式 + 启动
+  lib/app/app.dart          MaterialApp
+  lib/app/theme/            深色极简主题（颜色 + ThemeData）
+  lib/app/shell/            4 Tab 容器，IndexedStack 保状态
+  lib/features/study/       学习页
+  lib/features/words/       词库页
+  lib/features/reading/     阅读页
+  lib/features/profile/     我的页
+  assets/fonts/             NotoSansSC Regular/Bold 官方 OTF（各 16–17 MB）
+  assets/db/                dict.sqlite 副本，供打包
   android/                  包名 com.mwenglish.app / minSdk 24 / targetSdk 36
 assets/db/dict.sqlite       离线词典，43,350 词 / 5.5 MB
 data/words_820.csv          820 词终表（序号、单词、音标、PDF 释义、ECDICT 释义、词根）
@@ -32,9 +40,28 @@ _source/                    数据处理脚本
    repair.py                修 PDF 断词
    build_dataset.py         生成 CSV + dict.sqlite
    api_push.py              网络受限时的推送脚本（见下）
-   fonts/convert.py         woff2 → ttf
+   build_release.sh         一键出 release APK（自动绕开中文路径）
+   fonts/convert.py         woff2 → ttf（旧方案，已改用官方 OTF）
 项目日志.md                  决策记录、环境版本、踩坑记录
 ```
+
+## 字体
+
+用 **Noto Sans CJK SC 官方 OTF 全量版**，不做子集化。
+
+| 项 | 值 |
+|---|---|
+| 文件 | `NotoSansSC-Regular.otf` / `NotoSansSC-Bold.otf` |
+| 字符数 | 44,810（CJK 统一汉字 20,976，含扩展 A） |
+| 单字重体积 | 16–17 MB |
+| 轮廓格式 | CFF |
+
+来源：npm 包 `@fontpkg/noto-sans-cjk-sc`（内部就是官方 noto-cjk 的 OTF）。
+本机 GitHub raw 全不通，Google Fonts 只有分片 woff2（7,898 字符），故走 npm registry。
+
+选全量而非子集的原因：子集只覆盖到 GB2312/GBK 常用字，释义里出现生僻字就会缺字。
+体积差 30 MB，对背单词 App 不值得为此冒缺字风险。
+
 
 ## 数据来源
 
