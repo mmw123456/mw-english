@@ -1,13 +1,55 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_defaults.dart';
 import '../../app/theme/app_colors.dart';
+import '../../data/dao/study_dao.dart';
+import '../../data/dao/word_dao.dart';
 
 /// 学习页。
 ///
-/// 阶段 2 只做骨架：展示今日进度的空状态 + 主入口按钮。
-/// 卡片流、三题型、Leitner 调度在 P0 第 4 步接入。
-class StudyPage extends StatelessWidget {
+/// 顶部卡片读本地 SQLite 的今日统计：今日已学新词 / 每日目标 30、
+/// 待复习、今日答错。卡片流与 Leitner 调度在 P0 第 4 步接入。
+class StudyPage extends StatefulWidget {
   const StudyPage({super.key});
+
+  @override
+  State<StudyPage> createState() => _StudyPageState();
+}
+
+class _StudyPageState extends State<StudyPage> {
+  static const _studyDao = StudyDao();
+  static const _wordDao = WordDao();
+
+  TodayStats _stats = TodayStats.empty;
+  int _myCount = 0;
+  int _dayNumber = 0;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final results = await Future.wait([
+        _studyDao.todayStats(),
+        _wordDao.countMyWords(),
+        _studyDao.studyDayNumber(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _stats = results[0] as TodayStats;
+        _myCount = results[1] as int;
+        _dayNumber = results[2] as int;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -19,48 +61,54 @@ class StudyPage extends StatelessWidget {
             padding: const EdgeInsets.only(right: 20),
             child: Center(
               child: Text(
-                '第 1 天',
+                _loading
+                    ? '　'
+                    : (_dayNumber == 0 ? '未开始' : '第 $_dayNumber 天'),
                 style: Theme.of(context).textTheme.labelMedium,
               ),
             ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
-          const _TodayCard(),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: () => _notReady(context),
-            child: const Text('开始学习'),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: () => _notReady(context),
-            child: const Text('复习待复习'),
-          ),
-          const SizedBox(height: 32),
-          const _StatsRow(),
-          const SizedBox(height: 32),
-          const _SectionLabel('接下来'),
-          const SizedBox(height: 12),
-          const _PlanTile(
-            index: 1,
-            title: '词库接入',
-            desc: '820 词 + 43,350 词离线词典导入 SQLite',
-          ),
-          const _PlanTile(
-            index: 2,
-            title: '学习卡片',
-            desc: '主动回忆 + 三题型轮换',
-          ),
-          const _PlanTile(
-            index: 3,
-            title: 'Leitner 调度',
-            desc: '六箱分箱，答错降一箱，熟词保护',
-          ),
-        ],
+      body: RefreshIndicator(
+        onRefresh: _load,
+        color: AppColors.accent,
+        backgroundColor: AppColors.surface,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          children: [
+            _TodayCard(stats: _stats, loading: _loading),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: () => _notReady(context),
+              child: const Text('开始学习'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => _notReady(context),
+              child: const Text('复习待复习'),
+            ),
+            const SizedBox(height: 32),
+            _StatsRow(
+              dayNumber: _dayNumber,
+              mastered: _stats.mastered,
+              total: _myCount,
+            ),
+            const SizedBox(height: 32),
+            const _SectionLabel('接下来'),
+            const SizedBox(height: 12),
+            const _PlanTile(
+              index: 1,
+              title: '学习卡片',
+              desc: '主动回忆 + 三题型轮换',
+            ),
+            const _PlanTile(
+              index: 2,
+              title: 'Leitner 调度',
+              desc: '六箱分箱，答错降一箱，熟词保护',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -75,11 +123,17 @@ class StudyPage extends StatelessWidget {
 }
 
 class _TodayCard extends StatelessWidget {
-  const _TodayCard();
+  const _TodayCard({required this.stats, required this.loading});
+
+  final TodayStats stats;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    const target = AppDefaults.dailyNewWordTarget;
+    final done = stats.newLearned;
+    final ratio = (done / target).clamp(0.0, 1.0);
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -95,7 +149,7 @@ class _TodayCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('今日', style: text.labelMedium),
-              Text('目标 20 词', style: text.labelSmall),
+              Text('目标 $target 词', style: text.labelSmall),
             ],
           ),
           const SizedBox(height: 14),
@@ -103,13 +157,10 @@ class _TodayCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                '0',
-                style: text.displayLarge,
-              ),
+              Text(loading ? '—' : '$done', style: text.displayLarge),
               const SizedBox(width: 6),
               Text(
-                '/ 20',
+                '/ $target',
                 style: text.titleLarge?.copyWith(color: AppColors.textTertiary),
               ),
             ],
@@ -117,8 +168,8 @@ class _TodayCard extends StatelessWidget {
           const SizedBox(height: 18),
           ClipRRect(
             borderRadius: BorderRadius.circular(2),
-            child: const LinearProgressIndicator(
-              value: 0,
+            child: LinearProgressIndicator(
+              value: ratio,
               minHeight: 3,
               backgroundColor: AppColors.surfaceMuted,
             ),
@@ -126,11 +177,11 @@ class _TodayCard extends StatelessWidget {
           const SizedBox(height: 18),
           Row(
             children: [
-              _Metric(label: '新词', value: '0'),
+              _Metric(label: '新词', value: '$done'),
               const SizedBox(width: 28),
-              _Metric(label: '待复习', value: '0'),
+              _Metric(label: '待复习', value: '${stats.dueReview}'),
               const SizedBox(width: 28),
-              _Metric(label: '答错', value: '0'),
+              _Metric(label: '答错', value: '${stats.wrongToday}'),
             ],
           ),
         ],
@@ -152,10 +203,7 @@ class _Metric extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          value,
-          style: text.titleLarge?.copyWith(fontSize: 20),
-        ),
+        Text(value, style: text.titleLarge?.copyWith(fontSize: 20)),
         const SizedBox(height: 2),
         Text(label, style: text.labelSmall),
       ],
@@ -164,17 +212,30 @@ class _Metric extends StatelessWidget {
 }
 
 class _StatsRow extends StatelessWidget {
-  const _StatsRow();
+  const _StatsRow({
+    required this.dayNumber,
+    required this.mastered,
+    required this.total,
+  });
+
+  final int dayNumber;
+  final int mastered;
+  final int total;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: const [
-        Expanded(child: _StatBlock(label: '连续天数', value: '0')),
-        SizedBox(width: 12),
-        Expanded(child: _StatBlock(label: '已掌握', value: '0')),
-        SizedBox(width: 12),
-        Expanded(child: _StatBlock(label: '全部词汇', value: '820')),
+      children: [
+        Expanded(
+          child: _StatBlock(
+            label: '学习天数',
+            value: dayNumber == 0 ? '0' : '$dayNumber',
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: _StatBlock(label: '已掌握', value: '$mastered')),
+        const SizedBox(width: 12),
+        Expanded(child: _StatBlock(label: '全部词汇', value: '$total')),
       ],
     );
   }

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_defaults.dart';
 import '../../app/theme/app_colors.dart';
 
 /// 我的：设置入口。
@@ -51,7 +52,11 @@ class ProfilePage extends StatelessWidget {
           ),
           const SizedBox(height: 28),
           const _GroupLabel('学习'),
-          const _Tile(icon: Icons.tune, title: '学习计划', value: '每日 20 词'),
+          const _Tile(
+            icon: Icons.tune,
+            title: '学习计划',
+            value: '每日 ${AppDefaults.dailyNewWordTarget} 词',
+          ),
           const _Tile(icon: Icons.timeline, title: '复习节奏', value: 'Leitner 六箱'),
           const SizedBox(height: 24),
           const _GroupLabel('数据'),
@@ -59,7 +64,7 @@ class ProfilePage extends StatelessWidget {
           const _Tile(icon: Icons.file_upload_outlined, title: '导入进度', value: '未接'),
           const SizedBox(height: 24),
           const _GroupLabel('关于'),
-          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.2.0 (2)'),
+          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.3.0 (3)'),
           const _Tile(icon: Icons.cloud_off_outlined, title: '网络', value: '完全离线'),
           const SizedBox(height: 32),
           Center(
