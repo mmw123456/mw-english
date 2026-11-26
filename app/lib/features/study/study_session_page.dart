@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/physics.dart' show SpringSimulation;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/liquid_glass_preview_theme.dart';
@@ -16,17 +19,16 @@ import '../words/word_detail_page.dart';
 /// 答错的词当天必再出一次，新词当天也收尾复习一次 —— 这两类都靠
 /// 「把卡重新追加到队尾」实现，重测卡的选项会重新洗牌。
 ///
-/// 交互（v0.6.0）：
-/// - 点错：该选项变红禁用，留在本卡继续选，不揭示正确答案；首次点错即记错
-/// - 点对：变绿，500ms 后自动走
-/// - 新词答对、或答错后才答对 → 先进详情整页，出来再下一张
+/// 交互（v0.6.0，v0.6.6 调整去向）：
+/// - 点错：该选项左右抖一下再变粉禁用，留在本卡继续选；首次点错即记错
+/// - 点对：变绿 + 对勾画出来，500ms 后自动走
+/// - **第一次就答对 → 直接下一张**（新词也一样）；只有先点错再选对才进详情
 /// - 「不认识」（v0.6.2）：按首次答错记，直接进详情整页；已记过错的卡只跳详情
 ///
-/// 主题（v0.6.4 预览）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
-/// 液态玻璃；行为逻辑与 v0.6.2 完全一致。
+/// 主题（v0.6.4 起）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
+/// 液态玻璃。v0.6.6 起单词框也换成玻璃（中间平坦、只弯边缘），行为不变。
 ///
-/// 玻璃只做在控件层（发音、不认识、四宫格），正文卡片保持不透明。
-/// v0.6.3 的 M3 主题文件保留未动，方便两版对比。
+/// 动效（v0.6.6）：全部走弹簧 [LiquidGlass.spring]，只改变换与透明度。
 class StudySessionPage extends StatelessWidget {
   const StudySessionPage({this.onlyReview = false, super.key});
 
@@ -123,6 +125,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
     if (tap == CardTap.ignored) return;
 
     if (tap == CardTap.wrong) {
+      // 触觉：答错比答对重一档。没触觉马达的设备由系统静默忽略。
+      unawaited(HapticFeedback.mediumImpact());
       // 首次点错就按 Leitner 记错：降一箱、进当日重测。
       setState(() => _firstWrong++);
       _busy = true;
@@ -138,6 +142,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
     }
 
     // 答对：先点亮，500ms 后走。
+    unawaited(HapticFeedback.lightImpact());
     setState(() {
       if (card.isNew) {
         _newDone++;
@@ -207,10 +212,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   void _afterCorrect(StudyCard card) {
-    final exit = exitAfterCorrect(
-      isNew: card.isNew,
-      hadWrong: _progress.recordedWrong,
-    );
+    final exit = exitAfterCorrect(hadWrong: _progress.recordedWrong);
     if (exit == CardExit.detail) {
       _openDetailThenNext(card);
     } else {
@@ -418,7 +420,15 @@ class _StudySessionPageState extends State<_StudySessionView> {
           ],
         ),
         const SizedBox(height: 12),
-        _wordHead(card),
+        // 入场 stagger：单词 0ms，四个选项依次 50/85/120/155ms，
+        // 「不认识」最后。每个都是独立弹簧，不是一条线性时间轴。
+        _SpringIn(
+          key: ValueKey('word-${card.wordKey}'),
+          child: StudyWordCard(
+            card: card,
+            onSpeak: () => _speak(card.word),
+          ),
+        ),
         const SizedBox(height: 20),
         if (card.options.isEmpty)
           _brokenCard()
@@ -433,14 +443,18 @@ class _StudySessionPageState extends State<_StudySessionView> {
           // 答对后隐藏；点错后保留，此时点了只跳详情页、不重复记错。
           if (!_progress.resolved) ...[
             const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: GlassSurface(
-                onTap: _tapUnknown,
-                minHeight: 48,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Center(
-                  child: Text('不认识', style: text.labelLarge),
+            _SpringIn(
+              key: ValueKey('unknown-${card.wordKey}'),
+              delayMs: 190,
+              child: SizedBox(
+                width: double.infinity,
+                child: GlassSurface(
+                  onTap: _tapUnknown,
+                  minHeight: 48,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: Text('不认识', style: text.labelLarge),
+                  ),
                 ),
               ),
             ),
@@ -461,11 +475,11 @@ class _StudySessionPageState extends State<_StudySessionView> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: _optionTile(i, card.options[i])),
+              Expanded(child: _optionTile(i, card.options[i], card)),
               const SizedBox(width: 10),
               Expanded(
                 child: i + 1 < n
-                    ? _optionTile(i + 1, card.options[i + 1])
+                    ? _optionTile(i + 1, card.options[i + 1], card)
                     : const SizedBox(),
               ),
             ],
@@ -493,116 +507,20 @@ class _StudySessionPageState extends State<_StudySessionView> {
     );
   }
 
-  /// 单词区块：正文卡片，**不做玻璃**（压字的区域要稳，背景变化不能透上来）。
-  /// 发音是控件，放在卡片**外面**——压在卡片里的话，背后是不透明底，
-  /// 玻璃就只剩 tint 和亮边，没有东西可弯，等于白做。
-  Widget _wordHead(StudyCard card) {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: LiquidGlass.sheet,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(card.word, style: text.displaySmall),
-              if (card.phonetic.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text('/${card.phonetic}/', style: text.bodyLarge),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassSurface(
-          onTap: () => _speak(card.word),
-          radius: LiquidGlass.bevel,
-          blur: 4,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.volume_up_rounded,
-                  size: 16, color: LiquidGlass.textPrimary),
-              const SizedBox(width: 6),
-              // 玻璃上的中文：16 / 700，细字会碎在高光边上。
-              Text('发音',
-                  style:
-                      text.labelLarge?.copyWith(color: LiquidGlass.textPrimary)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _optionTile(int i, String label) {
-    final text = Theme.of(context).textTheme;
+  /// 选项：玻璃 + 弹簧按压 + 触点高光 + 答错抖动 + 答对对勾。
+  ///
+  /// 入场延迟按 index 递增（50 / 85 / 120 / 155ms），由外层 [_SpringIn] 负责；
+  /// 这里只管作答反馈。key 里带 wordKey：换卡时组件重建，动画从头来。
+  Widget _optionTile(int i, String label, StudyCard card) {
     final state = _progress.stateOf(i);
-
-    // 玻璃没有颜色，状态只调 tint 和亮度：
-    // 未选 = 白 5%，选中 = 白 36% + 高光更亮，点错 = 那支粉的低透明度 tint。
-    var tintColor = Colors.white;
-    var tintAlpha = LiquidGlass.tint;
-    var highlight = 1.0;
-    var fg = LiquidGlass.textPrimary;
-    var letterFg = LiquidGlass.textSecondary;
-    IconData? mark;
-
-    switch (state) {
-      case OptionState.correct:
-        tintAlpha = LiquidGlass.tintSelected;
-        highlight = 1.6;
-        mark = Icons.check_rounded;
-      case OptionState.wrong:
-        tintColor = LiquidGlass.wrongPink;
-        tintAlpha = 0.22;
-        highlight = 1.2;
-        fg = LiquidGlass.textPrimary;
-        letterFg = LiquidGlass.textPrimary;
-        mark = Icons.close_rounded;
-      case OptionState.dimmed:
-        tintAlpha = 0.03;
-        fg = LiquidGlass.textTertiary;
-        letterFg = LiquidGlass.textTertiary;
-      case OptionState.neutral:
-        break;
-    }
-
-    final disabled = state == OptionState.wrong ||
-        state == OptionState.correct ||
-        state == OptionState.dimmed;
-
-    return GlassSurface(
-      onTap: disabled ? null : () => _tap(i),
-      minHeight: 76,
-      radius: LiquidGlass.bevel,
-      tintColor: tintColor,
-      tintAlpha: tintAlpha,
-      highlight: highlight,
-      child: Row(
-        children: [
-          Text(
-            String.fromCharCode(65 + i),
-            style: text.labelLarge?.copyWith(color: letterFg),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              style: text.titleMedium?.copyWith(color: fg),
-            ),
-          ),
-          if (mark != null) Icon(mark, color: fg),
-        ],
+    return _SpringIn(
+      key: ValueKey('opt-${card.wordKey}-$i'),
+      delayMs: 50 + i * 35,
+      child: _GlassOption(
+        index: i,
+        label: label,
+        state: state,
+        onTap: state == OptionState.neutral ? () => _tap(i) : null,
       ),
     );
   }
@@ -675,4 +593,426 @@ class _StudySessionPageState extends State<_StudySessionView> {
       ),
     );
   }
+}
+
+/// 单词卡（v0.6.6）：正文从「不透明深色卡片」换成玻璃。
+///
+/// 弯只发生在边缘：中间是一整块平的 tint，文字画在它上面，不做任何位移，
+/// 所以 36pt 单词和音标都不会被折碎。背后的氛围渐变透过这层玻璃还能看到一点，
+/// 玻璃才有东西可弯 —— 不然跟深色卡片没区别。
+class StudyWordCard extends StatelessWidget {
+  const StudyWordCard({required this.card, this.onSpeak, super.key});
+
+  final StudyCard card;
+  final VoidCallback? onSpeak;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          child: GlassSurface(
+            radius: LiquidGlass.bevel,
+            blur: 6,
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(card.word, style: text.displaySmall),
+                if (card.phonetic.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  // 音标是小字，落在中央平坦区：那里不弯，不会被高光切碎。
+                  Text('/${card.phonetic}/', style: text.bodyLarge),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        // 发音仍放在卡片外面：控件压在不透明底上就没有东西可弯。
+        GlassSurface(
+          onTap: onSpeak,
+          radius: LiquidGlass.bevel,
+          blur: 4,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.volume_up_rounded,
+                  size: 16, color: LiquidGlass.textPrimary),
+              const SizedBox(width: 6),
+              Text('发音',
+                  style:
+                      text.labelLarge?.copyWith(color: LiquidGlass.textPrimary)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 入场：弹簧 + 延迟，只动透明度和位移/缩放。
+///
+/// 不用 CurvedAnimation：规范要求全部走弹簧，所以直接喂
+/// [SpringSimulation]（stiffness 300 / damping 24 / mass 0.8）。
+class _SpringIn extends StatefulWidget {
+  const _SpringIn({required this.child, this.delayMs = 0, super.key});
+
+  final Widget child;
+  final int delayMs;
+
+  @override
+  State<_SpringIn> createState() => _SpringInState();
+}
+
+class _SpringInState extends State<_SpringIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this);
+  Timer? _delay;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.delayMs <= 0) {
+      _start();
+    } else {
+      _delay = Timer(Duration(milliseconds: widget.delayMs), _start);
+    }
+  }
+
+  void _start() {
+    if (!mounted) return;
+    _c.animateWith(SpringSimulation(LiquidGlass.spring, 0, 1, 0));
+  }
+
+  @override
+  void dispose() {
+    _delay?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) {
+        // 弹簧会过冲到 1 以上，透明度必须夹住；位移夹住后视觉上就是「到位」。
+        final t = _c.value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, 14 * (1 - t)),
+            child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 玻璃选项：按压缩到 0.96、按点倾斜、触点高光、答错抖动、答对对勾。
+///
+/// 只改 transform / opacity，不碰宽高和位置，所以 500ms 自动走的节奏不会被拖慢。
+class _GlassOption extends StatefulWidget {
+  const _GlassOption({
+    required this.index,
+    required this.label,
+    required this.state,
+    required this.onTap,
+  });
+
+  final int index;
+  final String label;
+  final OptionState state;
+  final VoidCallback? onTap;
+
+  @override
+  State<_GlassOption> createState() => _GlassOptionState();
+}
+
+class _GlassOptionState extends State<_GlassOption>
+    with TickerProviderStateMixin {
+  /// 按压缩放（0 = 常态，1 = 完全按下）。
+  late final AnimationController _press = AnimationController(vsync: this);
+
+  /// 触点高光：按下 90ms 亮起，松开 200ms 淡出。
+  late final AnimationController _glow = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+
+  /// 答错抖动：360ms，3–4 次。
+  late final AnimationController _shake = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 360),
+  );
+
+  /// 答对：缩放 + 对勾 300ms 一起走。
+  late final AnimationController _resolve = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+  );
+
+  Offset _focal = Offset.zero;
+  Size _size = Size.zero;
+
+  /// 抖完才变红：抖动期间保持中性色，抖到位再换粉。
+  bool _wrongVisible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shake.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _wrongVisible = true);
+      }
+    });
+    _sync(widget.state);
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlassOption old) {
+    super.didUpdateWidget(old);
+    if (old.state != widget.state) _sync(widget.state);
+  }
+
+  void _sync(OptionState now) {
+    switch (now) {
+      case OptionState.wrong:
+        _wrongVisible = false;
+        _shake.forward(from: 0);
+      case OptionState.correct:
+        _resolve.forward(from: 0);
+      case OptionState.neutral:
+        _wrongVisible = false;
+        _press.value = 0;
+        _glow.value = 0;
+        _shake.value = 0;
+        _resolve.value = 0;
+      case OptionState.dimmed:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    _glow.dispose();
+    _shake.dispose();
+    _resolve.dispose();
+    super.dispose();
+  }
+
+  void _down(TapDownDetails d) {
+    if (widget.onTap == null) return;
+    _size = context.size ?? Size.zero;
+    setState(() => _focal = d.localPosition);
+    _press.animateTo(
+      1,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
+    );
+    _glow.animateTo(
+      1,
+      duration: const Duration(milliseconds: 90),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// 松开：缩放走弹簧回弹，高光 200ms 内淡出。
+  void _release() {
+    if (widget.onTap == null) return;
+    _press.animateWith(
+      SpringSimulation(LiquidGlass.spring, _press.value, 0, 0),
+    );
+    _glow.animateTo(
+      0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([_press, _glow, _shake, _resolve]),
+      builder: (context, _) {
+        final press = _press.value.clamp(0.0, 1.0);
+        final glow = _glow.value.clamp(0.0, 1.0);
+        final resolve = _resolve.value.clamp(0.0, 1.0);
+        final shake = _shake.value.clamp(0.0, 1.0);
+        final showWrong = widget.state == OptionState.wrong && _wrongVisible;
+        final state = widget.state;
+
+        // 玻璃没有颜色，状态只调 tint 与亮度。
+        var tintColor = Colors.white;
+        var tintAlpha = LiquidGlass.tint;
+        var highlight = 1.0;
+        var fg = LiquidGlass.textPrimary;
+        var letterFg = LiquidGlass.textSecondary;
+
+        if (state == OptionState.correct) {
+          tintAlpha = LiquidGlass.tintSelected;
+          highlight = 1.6;
+        } else if (showWrong) {
+          tintColor = LiquidGlass.wrongPink;
+          tintAlpha = 0.22;
+          highlight = 1.2;
+        } else if (state == OptionState.dimmed) {
+          tintAlpha = 0.03;
+          fg = LiquidGlass.textTertiary;
+          letterFg = LiquidGlass.textTertiary;
+        }
+
+        // 抖动：3.5 个来回，幅度随时间衰减，纯位移。
+        final shakeX =
+            math.sin(shake * math.pi * 7) * 6 * (1 - shake);
+
+        // 按压倾斜：朝手指那侧微倾，松手回正。
+        final tilt = Matrix4.identity();
+        if (press > 0 && _size.width > 0 && _size.height > 0) {
+          final dx = (_focal.dx / _size.width - 0.5) * 2;
+          final dy = (_focal.dy / _size.height - 0.5) * 2;
+          tilt.setEntry(3, 2, 0.0015);
+          tilt.rotateX(dy * 0.035 * press);
+          tilt.rotateY(-dx * 0.035 * press);
+        }
+
+        final scale =
+            (1 - (1 - LiquidGlass.pressScale) * press) * (1 + 0.03 * resolve);
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.onTap == null ? null : _down,
+          onTapUp: widget.onTap == null ? null : (_) => _release(),
+          onTapCancel: widget.onTap == null ? null : _release,
+          onTap: widget.onTap,
+          child: Transform.translate(
+            offset: Offset(shakeX, 0),
+            child: Transform.scale(
+              scale: scale,
+              child: Transform(
+                transform: tilt,
+                alignment: Alignment.center,
+                child: GlassSurface(
+                  minHeight: 76,
+                  radius: LiquidGlass.bevel,
+                  tintColor: tintColor,
+                  tintAlpha: tintAlpha,
+                  highlight: highlight,
+                  overlay: glow > 0.01
+                      ? _TouchGlow(focal: _focal, opacity: glow)
+                      : null,
+                  child: Row(
+                    children: [
+                      Text(
+                        String.fromCharCode(65 + widget.index),
+                        style: text.labelLarge?.copyWith(color: letterFg),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          style: text.titleMedium?.copyWith(color: fg),
+                        ),
+                      ),
+                      if (state == OptionState.correct)
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CustomPaint(
+                            painter: _CheckPainter(resolve, fg),
+                          ),
+                        )
+                      else if (showWrong)
+                        Icon(Icons.close_rounded, color: fg, size: 20),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 触点高光：以按下的位置为中心的一团白光，透明度由 `_glow` 控制。
+class _TouchGlow extends StatelessWidget {
+  const _TouchGlow({required this.focal, required this.opacity});
+
+  final Offset focal;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        if (w <= 0 || h <= 0) return const SizedBox.shrink();
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(
+                (focal.dx / w) * 2 - 1,
+                (focal.dy / h) * 2 - 1,
+              ),
+              radius: 0.65,
+              colors: <Color>[
+                Colors.white.withValues(alpha: 0.20 * opacity),
+                Colors.white.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 对勾：按 0→1 的进度把路径画出来（250–350ms）。
+class _CheckPainter extends CustomPainter {
+  const _CheckPainter(this.progress, this.color);
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final path = Path()
+      ..moveTo(w * 0.15, h * 0.55)
+      ..lineTo(w * 0.42, h * 0.80)
+      ..lineTo(w * 0.88, h * 0.25);
+    final metric = path.computeMetrics().first;
+    final drawn = metric.extractPath(
+      0,
+      metric.length * progress.clamp(0.0, 1.0),
+    );
+    canvas.drawPath(
+      drawn,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CheckPainter old) =>
+      old.progress != progress || old.color != color;
 }

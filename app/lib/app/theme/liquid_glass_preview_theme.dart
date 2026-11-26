@@ -58,6 +58,19 @@ class LiquidGlass {
       blurRadius: 32,
     ),
   ];
+
+  /// 全场唯一一条动效曲线：弹簧，不用线性。
+  ///
+  /// mass 0.8 / stiffness 300 / damping 24 → 阻尼比约 0.72，
+  /// 停得稳、带一点点过冲回弹。按压、选中、卡片切入都用它。
+  static const SpringDescription spring = SpringDescription(
+    mass: 0.8,
+    stiffness: 300,
+    damping: 24,
+  );
+
+  /// 按压时缩到的比例（规范 0.95–0.97）。
+  static const double pressScale = 0.96;
 }
 
 class LiquidGlassPreviewTheme {
@@ -110,10 +123,10 @@ class LiquidGlassPreviewTheme {
   /// 细字压在高光边缘会碎，这条比「好看」优先。
   static TextTheme _textTheme() {
     return const TextTheme(
-      // 英文单词不是中文，可以放大到 40，但同样给足字重。
+      // 英文单词不是中文，可以放大，但 36 足够；再大就把音标挤下去了。
       displaySmall: TextStyle(
         fontFamily: AppTheme.fontFamily,
-        fontSize: 40,
+        fontSize: 36,
         height: 1.15,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.5,
@@ -274,6 +287,7 @@ class GlassSurface extends StatelessWidget {
     this.highlight = 1,
     this.blur = 6,
     this.minHeight,
+    this.overlay,
     super.key,
   });
 
@@ -293,6 +307,9 @@ class GlassSurface extends StatelessWidget {
   final double blur;
 
   final double? minHeight;
+
+  /// 画在 tint 之上、内容之下的一层（触点高光用）。不吃点击。
+  final Widget? overlay;
 
   @override
   Widget build(BuildContext context) {
@@ -324,20 +341,28 @@ class GlassSurface extends StatelessWidget {
             decoration: BoxDecoration(gradient: fill),
             child: CustomPaint(
               painter: _BevelPainter(radius: radius, strength: highlight),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: onTap,
-                  splashColor: Colors.white.withValues(alpha: 0.08),
-                  highlightColor: Colors.white.withValues(alpha: 0.04),
-                  child: Container(
-                    constraints: minHeight == null
-                        ? null
-                        : BoxConstraints(minHeight: minHeight!),
-                    padding: padding,
-                    child: child,
+              child: Stack(
+                children: [
+                  if (overlay != null)
+                    Positioned.fill(
+                      child: IgnorePointer(child: overlay!),
+                    ),
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: onTap,
+                      splashColor: Colors.white.withValues(alpha: 0.08),
+                      highlightColor: Colors.white.withValues(alpha: 0.04),
+                      child: Container(
+                        constraints: minHeight == null
+                            ? null
+                            : BoxConstraints(minHeight: minHeight!),
+                        padding: padding,
+                        child: child,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),

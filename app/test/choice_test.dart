@@ -118,20 +118,13 @@ void main() {
     });
   });
 
-  group('答对之后去哪', () {
-    test('复习词第一次就答对 → 直接下一张', () {
-      expect(
-        exitAfterCorrect(isNew: false, hadWrong: false),
-        CardExit.nextCard,
-      );
+  group('答对之后去哪（v0.6.6）', () {
+    test('第一次就答对 → 直接下一张，新词也一样', () {
+      expect(exitAfterCorrect(hadWrong: false), CardExit.nextCard);
     });
 
-    test('复习词答错过 → 进详情页', () {
-      expect(exitAfterCorrect(isNew: false, hadWrong: true), CardExit.detail);
-    });
-
-    test('新词答对 → 进详情页', () {
-      expect(exitAfterCorrect(isNew: true, hadWrong: false), CardExit.detail);
+    test('先点错再选对 → 进详情页', () {
+      expect(exitAfterCorrect(hadWrong: true), CardExit.detail);
     });
   });
 

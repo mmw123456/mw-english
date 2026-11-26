@@ -97,8 +97,11 @@ enum CardExit {
   detail,
 }
 
-/// 新词一律看一眼详情；复习词只有答错过才看，第一次就答对的直接下一个。
-CardExit exitAfterCorrect({required bool isNew, required bool hadWrong}) {
-  if (isNew || hadWrong) return CardExit.detail;
-  return CardExit.nextCard;
+/// 答对之后该去哪（v0.6.6 改）。
+///
+/// 只有「先点错、再选对」才进详情页：那种情况确实需要看一眼完整释义。
+/// 第一次就答对（新词、复习都一样）直接下一张卡，不再为新词强插详情页。
+/// 「不认识」不走这里 —— 它自己直接跳详情。
+CardExit exitAfterCorrect({required bool hadWrong}) {
+  return hadWrong ? CardExit.detail : CardExit.nextCard;
 }
