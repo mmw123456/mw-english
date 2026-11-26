@@ -19,7 +19,8 @@ class StudyPage extends StatefulWidget {
   State<StudyPage> createState() => _StudyPageState();
 }
 
-class _StudyPageState extends State<StudyPage> {
+class _StudyPageState extends State<StudyPage>
+    with AutomaticKeepAliveClientMixin {
   static const _studyDao = StudyDao();
   static const _wordDao = WordDao();
 
@@ -27,6 +28,11 @@ class _StudyPageState extends State<StudyPage> {
   int _myCount = 0;
   int _dayNumber = 0;
   bool _loading = true;
+
+  /// 划走再划回来不重建（v0.7.3）：进度、滚动位置、上一次读到的数字都在。
+  /// 进会话页回来仍会 `_load()` 刷新，那是主动刷新，不是重建。
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -66,6 +72,7 @@ class _StudyPageState extends State<StudyPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
     return Scaffold(
       appBar: AppBar(
         title: const Text('学习'),
@@ -83,62 +90,69 @@ class _StudyPageState extends State<StudyPage> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        color: AppColors.accent,
-        backgroundColor: AppColors.surface,
-        child: ListView(
-          // 底部 96 + 安全区：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
-          padding: ShellPadding.scroll(context),
-          children: [
-            _TodayCard(stats: _stats, loading: _loading),
-            if (_stats.reduced) ...[
-              const SizedBox(height: 12),
-              _LapseNotice(stats: _stats),
-            ],
-            const SizedBox(height: 20),
-            // 两个主按钮都是玻璃胶囊（v0.7.0）。主操作靠 tint 更深一档区分，
-            // 不另加颜色。
-            _GlassButton(
-              label: '开始学习',
-              tint: 0.10,
-              onTap: _loading ? null : () => _start(onlyReview: false),
+      // v0.7.3：顶部一层柔和色洗（五色 8–12%，只铺任务卡与两个按钮这一带），
+      // 让首页的玻璃背后有东西可弯。它不吃点击、不参与布局，也不随列表滚动。
+      body: Stack(
+        children: [
+          const Positioned(top: 0, left: 0, right: 0, child: LiquidTopWash()),
+          RefreshIndicator(
+            onRefresh: _load,
+            color: AppColors.accent,
+            backgroundColor: AppColors.surface,
+            child: ListView(
+              // 底部 96 + 安全区：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
+              padding: ShellPadding.scroll(context),
+              children: [
+                _TodayCard(stats: _stats, loading: _loading),
+                if (_stats.reduced) ...[
+                  const SizedBox(height: 12),
+                  _LapseNotice(stats: _stats),
+                ],
+                const SizedBox(height: 20),
+                // 两个主按钮都是玻璃胶囊（v0.7.0）。主操作靠 tint 更深一档区分，
+                // 不另加颜色。
+                _GlassButton(
+                  label: '开始学习',
+                  tint: 0.10,
+                  onTap: _loading ? null : () => _start(onlyReview: false),
+                ),
+                const SizedBox(height: 12),
+                _GlassButton(
+                  label: _stats.dueReview == 0
+                      ? '没有待复习'
+                      : '只复习待复习 ${_stats.dueReview} 词',
+                  tint: LiquidGlass.tint,
+                  onTap: _loading || _stats.dueReview == 0
+                      ? null
+                      : () => _start(onlyReview: true),
+                ),
+                const SizedBox(height: 32),
+                _StatsRow(
+                  dayNumber: _dayNumber,
+                  mastered: _stats.mastered,
+                  total: _myCount,
+                ),
+                const SizedBox(height: 32),
+                const _SectionLabel('怎么排的'),
+                const SizedBox(height: 12),
+                const _RuleNote(
+                  '六箱间隔 1 / 2 / 4 / 7 / 15 / 30 天。答对升一箱，答错降一箱'
+                  '（不归零，已到 4 箱以上的词最低只落到 3 箱）。'
+                  '新词要连续答对 3 次才会进入 3 箱以上。',
+                ),
+                const SizedBox(height: 10),
+                const _RuleNote(
+                  '当天答错的词当天再考一次，考过才回到正常间隔；当天新学的词'
+                  '在学完后也再考一次，不等明天。单日复习上限 150 词，多出来的往后顺延。',
+                ),
+                const SizedBox(height: 10),
+                const _RuleNote(
+                  '断档 3 天以上：新词减半、复习排前面；7 天以上：新词按断档天数摊薄。',
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            _GlassButton(
-              label: _stats.dueReview == 0
-                  ? '没有待复习'
-                  : '只复习待复习 ${_stats.dueReview} 词',
-              tint: LiquidGlass.tint,
-              onTap: _loading || _stats.dueReview == 0
-                  ? null
-                  : () => _start(onlyReview: true),
-            ),
-            const SizedBox(height: 32),
-            _StatsRow(
-              dayNumber: _dayNumber,
-              mastered: _stats.mastered,
-              total: _myCount,
-            ),
-            const SizedBox(height: 32),
-            const _SectionLabel('怎么排的'),
-            const SizedBox(height: 12),
-            const _RuleNote(
-              '六箱间隔 1 / 2 / 4 / 7 / 15 / 30 天。答对升一箱，答错降一箱'
-              '（不归零，已到 4 箱以上的词最低只落到 3 箱）。'
-              '新词要连续答对 3 次才会进入 3 箱以上。',
-            ),
-            const SizedBox(height: 10),
-            const _RuleNote(
-              '当天答错的词当天再考一次，考过才回到正常间隔；当天新学的词'
-              '在学完后也再考一次，不等明天。单日复习上限 150 词，多出来的往后顺延。',
-            ),
-            const SizedBox(height: 10),
-            const _RuleNote(
-              '断档 3 天以上：新词减半、复习排前面；7 天以上：新词按断档天数摊薄。',
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

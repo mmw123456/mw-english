@@ -5,13 +5,13 @@ import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 
-/// 版本行文案（v0.7.2）。
+/// 版本行文案（v0.7.2，版本号 v0.7.3 跟上）。
 ///
 /// [shaderOn] 为 null 表示还在探测 —— 这时只显示版本号，不猜一个状态
 /// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.7.2 (2017)';
+  const base = '0.7.3 (2018)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }
@@ -26,9 +26,14 @@ class ProfilePage extends StatefulWidget {
   State<ProfilePage> createState() => _ProfilePageState();
 }
 
-class _ProfilePageState extends State<ProfilePage> {
+class _ProfilePageState extends State<ProfilePage>
+    with AutomaticKeepAliveClientMixin {
   /// null = 探测中；true = 真折射开；false = 回落近似玻璃。
   bool? _shaderOn;
+
+  /// 划走再划回来不重建（v0.7.3）：shader 探测结果不用重跑，滚动位置也在。
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -50,6 +55,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
     final text = Theme.of(context).textTheme;
 
     return Scaffold(

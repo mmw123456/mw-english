@@ -22,8 +22,13 @@ import 'package:material_ui/material_ui.dart';
 /// `shaders/liquid_glass.frag` 做边缘位移与 6% 色散，中间整体放大 4.5%
 /// 但保持平（字不被折碎）。参数按 014 规则 01/02 落在 [GlassRefraction]。
 ///
+/// **v0.7.3：玻璃加深一档。**
+/// 按 2026 版 HIG 的做法「tint 更重、rim 更可见」：白 tint 2% → 6%，
+/// 迎光 rim 1px → 2px。选中 36% 不动。玻璃洗得太干净（v0.6.9）之后，
+/// 真机上只剩一道边，功能层（Tab 栏、按钮）反而认不出是玻璃。
+///
 /// **回落**：shader 加载失败、或无 Impeller（测试环境 / 旧后端）时，
-/// 静默回落到 v0.7.0 的近似玻璃（2% 白 tint + 1.5px 磨砂 + 投影），
+/// 静默回落到 v0.7.0 的近似玻璃（白 tint + 1.5px 磨砂 + 投影），
 /// 不闪退、不白屏、不弹提示。
 class LiquidGlass {
   const LiquidGlass._();
@@ -58,11 +63,20 @@ class LiquidGlass {
   /// [GlassRefraction.bevelSheet]。
   static const double bevel = 26;
 
-  /// 玻璃白 tint：v0.6.9 起 2%（0–2%）。
+  /// 玻璃白 tint：v0.7.3 起 6%（v0.6.9–v0.7.2 是 2%）。
   ///
-  /// 「不要整块底色」——2% 只在最亮的那一角留一点水膜的感觉，几乎看不出
-  /// 有一层板；玻璃的存在感交给亮边、投影和背后的颜色。
-  static const double tint = 0.02;
+  /// v0.6.9 按 Apple Clear 的思路把 tint 洗到 2%，玻璃只剩一道 1px 亮边；
+  /// 纸底上一屏七块玻璃在真机上看不出是玻璃。v0.7.3 按 2026 版 HIG 的
+  /// 「tint 更重、rim 更可见」回调到 6%：整块有薄薄一层水膜，
+  /// 背后的氛围色（首页色洗 / 学习页五团光）能透上来，字仍压在玻璃上。
+  /// **选中态 36% 与点错 22% 粉不动**，主次关系不受影响。
+  static const double tint = 0.06;
+
+  /// 迎光 rim 的线宽：v0.7.3 起 2px（v0.6.4–v0.7.2 是 1px）。
+  ///
+  /// 只加粗、不改亮边方向与衰减 —— 左上最亮、右下收干净这条不变，
+  /// 否则四条边一样亮就退回 2020 年的白描边毛玻璃。
+  static const double rim = 2;
 
   /// 玻璃磨砂：v0.6.9 起 1.5px（0–2px）。v0.6.8 是 6px。
   ///
@@ -78,6 +92,24 @@ class LiquidGlass {
   /// 一个控制器带五个色块，各自相位不同，慢到看不出在动、只觉得活着。
   /// 系统开「移除动画」（无障碍）时整层静止。
   static const Duration auraDrift = Duration(seconds: 24);
+
+  /// 首页色洗的高度（v0.7.3）：从页面顶部往下 420px。
+  ///
+  /// 只盖住标题栏 + 今日任务卡 + 两个玻璃按钮这一带，往下渐隐回纸。
+  /// 不做整屏：列表正文压在有颜色的底上会干扰阅读，这是 v0.7.0 定下的分工。
+  static const double washHeight = 420;
+
+  /// 五团色洗各自的透明度，顺序与 [aura] 一致，全部落在 8%–12%。
+  ///
+  /// 学习卡片页的氛围是 18%–25%（那是有玻璃要弯的整屏），首页只是「洗一下」，
+  /// 浓度取它的一半 —— 看得见颜色，但不会抢任务卡上的数字。
+  static const List<double> washOpacity = <double>[
+    0.12,
+    0.11,
+    0.09,
+    0.10,
+    0.08,
+  ];
 
   /// 玻璃层后面的氛围色（v0.6.9 起 18%–25%，只做背景，不抢字）。
   static const List<Color> aura = <Color>[
@@ -462,6 +494,90 @@ class _Aura extends StatelessWidget {
   }
 }
 
+/// 首页顶部的柔和色洗（v0.7.3）。
+///
+/// 首页没有学习卡片页那层整屏氛围，玻璃（两个主操作胶囊、被压住的内容）
+/// 背后是一片均匀的纸，等于没有东西可弯。这层把五色氛围以 8%–12% 铺在
+/// 页面顶部一条（[LiquidGlass.washHeight]），让首页玻璃有东西可弯。
+///
+/// 三条边界：
+/// - **只铺顶部一条**，上下两端渐隐 —— 不做整屏，列表正文压在彩色底上会干扰阅读；
+/// - **只有首页有**：词库页、我的页保持干净纸面；
+/// - 纯装饰：不吃点击（[IgnorePointer]），不参与布局，也不随列表滚动。
+class LiquidTopWash extends StatelessWidget {
+  const LiquidTopWash({this.height = LiquidGlass.washHeight, super.key});
+
+  final double height;
+
+  /// 五团色的位置与直径。对齐值以本层为坐标系（-1..1）。
+  ///
+  /// 排布规则：**五色横向分开、互不重叠**。堆在一起时每团就算只有 10%，
+  /// 叠五层也会变成一块灰紫（实测 RGB 掉 40 点），那不是「色洗」是「脏」。
+  /// 分开铺，每处只剩一个颜色在 8%–12%，才是五色各自看得出来。
+  ///
+  /// 纵向压在任务卡下沿到两个玻璃按钮这一带：卡是不透明纸面卡，会盖住上半段，
+  /// 真正露出来的就是这里 —— 也就是首页唯一有玻璃的地方。
+  static const List<(Alignment, double)> _layout = <(Alignment, double)>[
+    (Alignment(-0.85, 0.05), 260), // 橙
+    (Alignment(-0.42, -0.1), 250), // 粉
+    (Alignment(0.0, 0.12), 260), // 绿
+    (Alignment(0.42, -0.1), 250), // 紫
+    (Alignment(0.85, 0.05), 260), // 蓝
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: ShaderMask(
+          // dstIn：把 child 的不透明度乘以这条竖向渐变的 alpha，
+          // 于是色洗在上沿淡入、下沿淡出，跟纸之间没有硬边。
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[
+              Color(0x00FFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0xFFFFFFFF),
+              Color(0x00FFFFFF),
+            ],
+            // 上沿快速淡入（避开与标题栏的硬接缝），整条基本保持满强度，
+            // 只在最下沿淡出。中间若是长渐隐，颜色全压在按钮上方那一段，
+            // 按钮本身反而没有东西可弯。
+            stops: <double>[0.0, 0.12, 0.9, 1.0],
+          ).createShader(rect),
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            children: <Widget>[
+              for (var i = 0; i < _layout.length; i++)
+                Align(
+                  alignment: _layout[i].$1,
+                  child: Container(
+                    width: _layout[i].$2,
+                    height: _layout[i].$2,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: <Color>[
+                          LiquidGlass.aura[i]
+                              .withValues(alpha: LiquidGlass.washOpacity[i]),
+                          LiquidGlass.aura[i].withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 一块玻璃。
 ///
 /// 结构：投影 → 圆角裁切 →（真折射 / 磨砂，二选一）→ 2% 白 tint →
@@ -763,10 +879,11 @@ class _GlassShadowPainter extends CustomPainter {
       old.radius != radius || old.shadows != shadows;
 }
 
-/// 迎光侧 1px 亮边。
+/// 迎光侧 rim。
 ///
 /// 用整圈 stroke + 方向渐变 shader 实现：左上最亮（0.55），过中线衰减，
 /// 右下几乎透明。这样只看得到「被光照到的那一条」，不是一圈白线。
+/// v0.7.3 起线宽 [LiquidGlass.rim] = 2px，方向与衰减不动。
 class _BevelPainter extends CustomPainter {
   const _BevelPainter({required this.radius, required this.strength});
 
@@ -777,7 +894,7 @@ class _BevelPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(
-      rect.deflate(0.5),
+      rect.deflate(LiquidGlass.rim / 2),
       Radius.circular(radius),
     );
     final shader = LinearGradient(
@@ -795,7 +912,7 @@ class _BevelPainter extends CustomPainter {
       rrect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
+        ..strokeWidth = LiquidGlass.rim
         ..shader = shader,
     );
   }

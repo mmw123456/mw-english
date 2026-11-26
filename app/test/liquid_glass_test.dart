@@ -13,7 +13,8 @@ import 'package:mw_english/features/study/study_session_page.dart';
 ///
 /// 断言直接取自需求原文，不从实现里抄：
 /// - v0.6.8 起页面底色是风格里的纸 #F3F2EE，正文用墨 #0B0C10
-/// - v0.6.9 起玻璃洗干净：磨砂 ≤2px、白 tint ≤2%，靠亮边 + 投影 + 背后颜色
+/// - v0.6.9 起玻璃洗干净：磨砂 ≤2px、靠亮边 + 投影 + 背后颜色
+/// - v0.7.3 起回调一档：白 tint 6%、rim 2px（选中 36% 不动）
 /// - 选中 36% 白 tint + 投影加深（.28），点错用 #FF2E7E，投影常态 .20
 /// - 纸上 / 彩色氛围上的正文对比 ≥4.5:1（按最差叠色算）
 /// - 顶部是一条悬浮胶囊（X + 进度 + 书本），下面 2px 进度线
@@ -55,10 +56,12 @@ void main() {
     }
   });
 
-  test('磨砂 0–2px、白 tint 0–2%（不再整块上底色）', () {
+  test('v0.7.3：白 tint 6%、rim 2px；磨砂仍 ≤2px，选中 36% 与点错粉不动', () {
+    // 需求原文（v0.7.3）：Tab 栏与按钮的白 tint 从 2% 提到 6%，rim 加粗一档，
+    // 「选中态 36% 不变」。
+    expect(LiquidGlass.tint, 0.06);
+    expect(LiquidGlass.rim, 2);
     expect(LiquidGlass.blur, inInclusiveRange(0, 2));
-    expect(LiquidGlass.tint, inInclusiveRange(0, 0.02));
-    // 选中态与点错态不动。
     expect(LiquidGlass.tintSelected, 0.36);
     expect(LiquidGlass.wrongPink, const Color(0xFFFF2E7E));
   });
@@ -354,7 +357,7 @@ double _contrast(Color a, Color b) {
 /// 把带 alpha 的前景压到背景上。
 Color _over(Color fg, Color bg) => Color.alphaBlend(fg, bg);
 
-/// 最差底色：纸 ← 某支氛围色 25% 峰值 ← 玻璃 2% 白 tint。
+/// 最差底色：纸 ← 某支氛围色 25% 峰值 ← 玻璃白 tint。
 Color _worstCaseBackdrop(Color aura) {
   final auraOverPaper = Color.alphaBlend(
     aura.withValues(alpha: 0.25),

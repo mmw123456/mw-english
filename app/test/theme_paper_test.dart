@@ -56,8 +56,11 @@ void main() {
     }
   });
 
-  test('玻璃参数在合并后没被改动', () {
-    expect(LiquidGlass.tint, inInclusiveRange(0, 0.02));
+  test('玻璃参数：v0.7.3 加深到 tint 6% / rim 2px，选中与投影不动', () {
+    // 需求原文（v0.7.3）：Tab 栏与按钮的白 tint 从 2% 提到 6%，rim 加粗一档；
+    // 选中态 36% 不变。
+    expect(LiquidGlass.tint, 0.06);
+    expect(LiquidGlass.rim, 2);
     expect(LiquidGlass.blur, inInclusiveRange(0, 2));
     expect(LiquidGlass.tintSelected, 0.36);
     expect(LiquidGlass.shadow.single.color.a, closeTo(0.20, 0.01));
@@ -171,7 +174,7 @@ Future<void> _pumpPaper(WidgetTester tester, Widget page) async {
   expect(Theme.of(context).brightness, Brightness.light);
   expect(Theme.of(context).scaffoldBackgroundColor, LiquidGlass.paper);
   expect(find.byType(LiquidGlassBackdrop), findsNothing,
-      reason: '列表页背景有颜色会干扰阅读，氛围只留在学习卡片页');
+      reason: '列表页不铺整屏氛围（v0.7.3 首页只在顶部露出一条色洗，不是这层）');
 }
 
 /// WCAG 相对亮度对比度。

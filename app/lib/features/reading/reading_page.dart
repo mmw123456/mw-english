@@ -7,11 +7,24 @@ import '../../app/theme/app_colors.dart';
 ///
 /// P2 才做：用 DeepSeek 把当天学过的词编成短文，断网时降级为只显示本地缓存。
 /// 阶段 2 只保留入口与说明，不埋假 UI。
-class ReadingPage extends StatelessWidget {
+///
+/// v0.7.3：为了和外层 PageView 的 keep-alive 对齐，从 StatelessWidget 改成
+/// StatefulWidget。这一页现在没有状态，但四页统一走同一套保活，不做例外。
+class ReadingPage extends StatefulWidget {
   const ReadingPage({super.key});
 
   @override
+  State<ReadingPage> createState() => _ReadingPageState();
+}
+
+class _ReadingPageState extends State<ReadingPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
     final text = Theme.of(context).textTheme;
 
     return Scaffold(

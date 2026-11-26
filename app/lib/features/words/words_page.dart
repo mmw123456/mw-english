@@ -23,7 +23,8 @@ class WordsPage extends StatefulWidget {
   State<WordsPage> createState() => _WordsPageState();
 }
 
-class _WordsPageState extends State<WordsPage> {
+class _WordsPageState extends State<WordsPage>
+    with AutomaticKeepAliveClientMixin {
   static const _dao = WordDao();
   static const _settings = SettingsDao();
   static const _detailDao = DetailDao();
@@ -70,6 +71,11 @@ class _WordsPageState extends State<WordsPage> {
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  /// 划走再划回来不重建（v0.7.3）：搜索框内容、滚动位置、遮盖状态都在，
+  /// 也不重新读库。列表上下滑仍是自己的 ListView，只认纵向。
+  @override
+  bool get wantKeepAlive => true;
 
   Future<void> _loadBase() async {
     try {
@@ -204,6 +210,7 @@ class _WordsPageState extends State<WordsPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
     return Scaffold(
       appBar: AppBar(
         title: const Text('词库'),
