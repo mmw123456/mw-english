@@ -215,7 +215,7 @@ void main() {
     }
   });
 
-  testWidgets('首页两玻璃按钮按压缩放 0.96，松开回弹到 1', (tester) async {
+  testWidgets('首页主按钮按压缩放 0.96，松开回弹到 1', (tester) async {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.light, home: const StudyPage()),
     );
@@ -224,8 +224,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
-    expect(find.byType(PressScale), findsNWidgets(2),
-        reason: '开始学习 + 只复习');
+    // v0.7.8：只复习降成文字入口，首页只剩主按钮上玻璃 / 上缩放。
+    expect(find.byType(PressScale), findsOneWidget, reason: '只剩开始学习');
 
     final primary = find.ancestor(
       of: find.text('开始学习'),

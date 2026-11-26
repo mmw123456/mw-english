@@ -8,12 +8,16 @@ import '../../app/theme/liquid_glass.dart';
 
 /// 首页任务卡的进度环（v0.7.4）。
 ///
-/// 直径 132、线宽 12、圆头端点；轨道是墨 10%，填充是 [AppColors.ringOrange]
+/// 直径 176、线宽 14、圆头端点；轨道是墨 10%，填充是 [AppColors.ringOrange]
 /// （纸上 3.48:1，图元线 ≥3:1）。填充比例 = 今日新词已学 / 今日目标，与环里
 /// 那组数字同源，所以不会出现「数字 13、环却按别的分母画」这种事。
 ///
 /// v0.7.5：填充由冷色蓝换暖橙 —— 首页按「暖 = 今天 / 进行中」分工，蓝退到
-/// 热力图。尺寸、线宽、轨道、弹簧一律没动。
+/// 热力图。
+///
+/// v0.7.8：首页主角化，环从 132 / 12 放大到 176 / 14。线宽只加 2 —— 环放大
+/// 后若线宽不动，环会显得又大又细，跟 56pt 的数字撑不起来。轨道色与弹簧
+/// 参数一律没动。
 ///
 /// 动效只有一条：**用全 App 那条弹簧**（[LiquidGlass.spring]，300 / 24 / 0.8）
 /// 从旧值扫到新值，**不从 0 重播**。首次出现时旧值天然是 0，看起来就是
@@ -36,8 +40,9 @@ class ProgressRing extends StatefulWidget {
   /// 环中间的内容。首页放今日新词的大数字。
   final Widget? child;
 
-  static const double diameter = 132;
-  static const double stroke = 12;
+  /// v0.7.8：132 → 176（首页主角化）。
+  static const double diameter = 176;
+  static const double stroke = 14;
 
   /// 轨道：墨 10%。比纸深一档，看得见但不抢。
   static const Color track = Color(0x1A0B0C10);

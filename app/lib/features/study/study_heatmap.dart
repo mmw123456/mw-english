@@ -144,7 +144,7 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('学习足迹', style: text.titleSmall),
+              Text('学习足迹', style: text.titleMedium),
               Text(
                 widget.streak == 0 ? '还没开始' : '连续 ${widget.streak} 天',
                 style: text.labelSmall,

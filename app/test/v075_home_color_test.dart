@@ -66,7 +66,8 @@ void main() {
     expect(AppColors.accentBlue, const Color(0xFF2E4BFF));
   });
 
-  testWidgets('环画的是橙，不是蓝；尺寸与轨道没动', (tester) async {
+  testWidgets('环画的是橙，不是蓝；轨道没动（尺寸 v0.7.8 放大到 176 / 14）',
+      (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -86,12 +87,13 @@ void main() {
     final painter = paints.first.painter! as ProgressRingPainter;
 
     expect(painter.color, AppColors.ringOrange);
-    expect(painter.strokeWidth, 12);
-    expect(ProgressRing.diameter, 132);
+    expect(painter.strokeWidth, 14);
+    expect(ProgressRing.diameter, 176);
     expect(ProgressRing.track, const Color(0x1A0B0C10));
   });
 
-  testWidgets('开始学习按钮 = 橙 10%；只复习按钮不动', (tester) async {
+  testWidgets('开始学习按钮 = 橙 10%；只复习（v0.7.8 起是文字入口，不再上玻璃）',
+      (tester) async {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.light, home: const StudyPage()),
     );
@@ -109,16 +111,16 @@ void main() {
     expect(primary.tintColor, AppColors.ringOrange);
     expect(primary.tintAlpha, closeTo(0.10, 1e-9));
 
-    // 次按钮文案随 dueReview 变（测试环境读不到库 → 「没有待复习」）。
-    final secondary = tester.widget<GlassSurface>(
-      find.ancestor(
-        of: find.textContaining('待复习', findRichText: true),
-        matching: find.byType(GlassSurface),
-      ),
+    // 次入口文案随 dueReview 变（测试环境读不到库 → 「没有待复习」）。
+    // v0.7.8：它从玻璃胶囊降成文字按钮，所以祖先里不许再有 GlassSurface。
+    // 三格里的「待复习」也会被文字匹配撞上，这里从按钮本身往下找。
+    final secondary = find.byKey(const ValueKey('review-link'));
+    expect(secondary, findsOneWidget);
+    expect(
+      find.ancestor(of: secondary, matching: find.byType(GlassSurface)),
+      findsNothing,
+      reason: '只复习不再上玻璃，首页只留一个玻璃控件',
     );
-    expect(secondary.tintColor, isNull, reason: '只复习按钮不上色');
-    expect(secondary.tintAlpha, LiquidGlass.tint,
-        reason: '白 tint 保持原值，不跟着主操作一起改');
   });
 
   testWidgets('空格子：墨 5% 底 + 边框仍保留', (tester) async {

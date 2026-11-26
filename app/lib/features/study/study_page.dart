@@ -132,21 +132,20 @@ class _StudyPageState extends State<StudyPage>
                   _LapseNotice(stats: _stats),
                 ],
                 const SizedBox(height: 20),
-                // 两个主按钮都是玻璃胶囊（v0.7.0）。v0.7.5 起主操作改用橙 tint
-                // 10%（跟进度环同一支暖色），次操作保持无色白 tint —— 主次既靠
-                // 深浅、也靠色温分开。
+                // 首页只留一个玻璃控件（v0.7.8）：主操作是 56 高、橙 tint 10%
+                // 的玻璃胶囊，18pt 字；「只复习」降为它下面的文字入口。
                 _GlassButton(
                   label: '开始学习',
                   tint: 0.10,
                   tintColor: AppColors.ringOrange,
+                  fontSize: 18,
                   onTap: _loading ? null : () => _start(onlyReview: false),
                 ),
                 const SizedBox(height: 12),
-                _GlassButton(
+                ReviewLink(
                   label: _stats.dueReview == 0
                       ? '没有待复习'
                       : '只复习待复习 ${_stats.dueReview} 词',
-                  tint: LiquidGlass.tint,
                   onTap: _loading || _stats.dueReview == 0
                       ? null
                       : () => _start(onlyReview: true),
@@ -282,6 +281,10 @@ class _StatBlock extends StatelessWidget {
   }
 }
 
+/// 二级区块标题（v0.7.8）：16 / 700 / 墨。
+///
+/// 首页主角化后，环里的 56 是唯一的视觉重心；区块标题统一到「比正文重、
+/// 比 Hero 小得多」这一档，不再用 13 小字 + 字距 1.2 的老写法。
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.text);
 
@@ -289,13 +292,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            letterSpacing: 1.2,
-            color: AppColors.textTertiary,
-          ),
-    );
+    return Text(text, style: Theme.of(context).textTheme.titleMedium);
   }
 }
 
@@ -324,12 +321,15 @@ class _RuleNote extends StatelessWidget {
 ///
 /// v0.7.6 补按压缩放：外层 [PressScale] 按下 90ms 收到 0.96，松开走同一根
 /// 弹簧回 1 —— 与学习卡上的选项一致。禁用态不缩。
+///
+/// v0.7.8：首页只剩这一个玻璃控件，字号可传（主操作用 18），高度仍是 56。
 class _GlassButton extends StatelessWidget {
   const _GlassButton({
     required this.label,
     required this.onTap,
     required this.tint,
     this.tintColor,
+    this.fontSize = 16,
   });
 
   final String label;
@@ -339,6 +339,9 @@ class _GlassButton extends StatelessWidget {
   /// null = 白 tint。主操作传 [AppColors.ringOrange]。
   final Color? tintColor;
 
+  /// 文字字号。默认 16（全局 labelLarge），首页主操作传 18。
+  final double fontSize;
+
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
@@ -346,6 +349,8 @@ class _GlassButton extends StatelessWidget {
 
     return SizedBox(
       width: double.infinity,
+      // 高度靠 GlassSurface 的 minHeight 56：正常字号下正好 56，系统字体
+      // 放大时跟着长高而不是裁字。写死 height 会在 1.3 倍字号下切掉字。
       child: PressScale(
         enabled: enabled,
         child: GlassSurface(
@@ -360,9 +365,52 @@ class _GlassButton extends StatelessWidget {
             child: Text(
               label,
               style: text.labelLarge?.copyWith(
+                fontSize: fontSize,
                 color: enabled ? LiquidGlass.ink : LiquidGlass.textDisabled,
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 次要入口（v0.7.8）：「只复习」从第二个玻璃胶囊降成一行文字按钮。
+///
+/// 无玻璃、无底色、无投影，只有墨 70% 的字 —— 首页的玻璃只留给主操作。
+/// 文案与点击逻辑与 v0.7.7 完全一致（0 待复习时禁用并显示「没有待复习」）。
+///
+/// 公开类，理由同 [TodayCard] / `WordRow`：`StudyPage` 依赖 sqflite，
+/// widget 测试打不开库，只能单独喂它。
+class ReviewLink extends StatelessWidget {
+  const ReviewLink({required this.label, required this.onTap, super.key});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final text = Theme.of(context).textTheme;
+
+    return Center(
+      child: TextButton(
+        key: const ValueKey('review-link'),
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.textSecondary,
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+        child: Text(
+          label,
+          style: text.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w500,
+            color: enabled ? AppColors.textSecondary : LiquidGlass.textDisabled,
           ),
         ),
       ),

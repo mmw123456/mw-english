@@ -11,7 +11,8 @@ import 'package:mw_english/features/study/today_card.dart';
 /// v0.7.4 进度环。
 ///
 /// 断言取自需求原文：
-/// - 直径 132、线宽 12、圆头端点，轨道墨 10%，填充 #2E4BFF
+/// - 直径 176、线宽 14、圆头端点，轨道墨 10%，填充 #E8490F（v0.7.8 放大，
+///   原 132 / 12）
 /// - 填充比例 = 今日新词已学 / 目标，与环里的数字同一份数据
 /// - 动效走 LiquidGlass.spring（300 / 24 / 0.8），不是线性；数值变化时
 ///   从旧值扫到新值，不从 0 重播
@@ -111,20 +112,21 @@ void main() {
     );
   });
 
-  testWidgets('尺寸与线宽：直径 132、线宽 12、轨道墨 10%、填充暖橙（v0.7.5）',
+  testWidgets('尺寸与线宽：直径 176、线宽 14、轨道墨 10%、填充暖橙（v0.7.8 放大）',
       (tester) async {
     await pumpCard(tester, TodayCard(stats: stats(), loading: false));
 
-    expect(ProgressRing.diameter, 132);
-    expect(ProgressRing.stroke, 12);
+    // v0.7.8 首页主角化：132 / 12 → 176 / 14（原值见 git 历史）。
+    expect(ProgressRing.diameter, 176);
+    expect(ProgressRing.stroke, 14);
     expect(ProgressRing.track, const Color(0x1A0B0C10));
     expect(AppColors.ringOrange, const Color(0xFFE8490F));
     expect(painterOf(tester).color, AppColors.ringOrange);
 
     final size = tester.getSize(find.byType(ProgressRing));
-    expect(size.width, 132);
-    expect(size.height, 132);
-    expect(painterOf(tester).strokeWidth, 12);
+    expect(size.width, 176);
+    expect(size.height, 176);
+    expect(painterOf(tester).strokeWidth, 14);
   });
 
   test('落位走的是全 App 那条弹簧（300 / 24 / 0.8），不是别的曲线', () {
