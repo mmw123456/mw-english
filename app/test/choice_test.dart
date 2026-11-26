@@ -95,6 +95,29 @@ void main() {
     });
   });
 
+  group('「不认识」按钮（v0.6.2）', () {
+    test('首次点：算一次记错，之后选对不改判', () {
+      final p = CardProgress();
+      expect(p.markUnknown(), isTrue, reason: '第一次点要真记错');
+      expect(p.recordedWrong, isTrue);
+      expect(p.tap(0, 0), CardTap.correctAfterWrong);
+    });
+
+    test('先点错再点：不重复记错', () {
+      final p = CardProgress();
+      expect(p.tap(1, 0), CardTap.wrong);
+      expect(p.markUnknown(), isFalse, reason: '已经记过错，不能再记一次');
+      expect(p.recordedWrong, isTrue);
+    });
+
+    test('答对之后再点：不记错（按钮此时也已隐藏）', () {
+      final p = CardProgress();
+      expect(p.tap(0, 0), CardTap.correctFirstTry);
+      expect(p.markUnknown(), isFalse);
+      expect(p.recordedWrong, isFalse);
+    });
+  });
+
   group('答对之后去哪', () {
     test('复习词第一次就答对 → 直接下一张', () {
       expect(

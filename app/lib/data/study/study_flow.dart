@@ -76,6 +76,16 @@ class CardProgress {
     if (resolved) return OptionState.dimmed;
     return OptionState.neutral;
   }
+
+  /// 「不认识」按钮（v0.6.2）：等同首次点错，整张卡按答错处理。
+  ///
+  /// 已经点错过选项的卡再点「不认识」，这里不重复标记错 —— 调用方据此
+  /// 只跳详情页、不再落库。返回 true 表示这次是首次记错。
+  bool markUnknown() {
+    if (resolved || recordedWrong) return false;
+    recordedWrong = true;
+    return true;
+  }
 }
 
 /// 答对之后该去哪。

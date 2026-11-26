@@ -20,6 +20,7 @@ import '../words/word_detail_page.dart';
 /// - 点错：该选项变红禁用，留在本卡继续选，不揭示正确答案；首次点错即记错
 /// - 点对：变绿，500ms 后自动走
 /// - 新词答对、或答错后才答对 → 先进详情整页，出来再下一张
+/// - 「不认识」（v0.6.2）：按首次答错记，直接进详情整页；已记过错的卡只跳详情
 class StudySessionPage extends StatefulWidget {
   const StudySessionPage({this.onlyReview = false, super.key});
 
@@ -127,6 +128,31 @@ class _StudySessionPageState extends State<StudySessionPage> {
     if (tap == CardTap.correctFirstTry) {
       unawaited(_recordCorrect(card));
     }
+  }
+
+  /// 「不认识」（v0.6.2）：按首次答错记 —— 降一箱 + 进当日重测 + 小结里算一次
+  /// 首次答错 —— 然后直接进这个词的详情整页，出来再下一张。
+  ///
+  /// 已经点错过选项的卡再点它：不重复记错、不再落库，只跳详情页。
+  Future<void> _tapUnknown() async {
+    final card = _card;
+    if (card == null || _busy) return;
+
+    // markUnknown 返回 false = 这张卡已经记过错（点错或已答完），不再记。
+    if (_progress.markUnknown()) {
+      setState(() => _firstWrong++);
+      _busy = true;
+      try {
+        final result = await _dao.answer(card: card, correct: false);
+        if (result.retest) await _requeue(card);
+      } catch (_) {
+        // 落库失败不打断学习，和点错一致。
+      } finally {
+        _busy = false;
+      }
+      if (!mounted) return;
+    }
+    await _openDetailThenNext(card);
   }
 
   Future<void> _recordCorrect(StudyCard card) async {
@@ -351,6 +377,27 @@ class _StudySessionPageState extends State<StudySessionPage> {
           ),
           const SizedBox(height: 12),
           _optionGrid(card),
+          // 「不认识」：全宽、次要描边样式，跟四个选项明显不是一类（v0.6.2）。
+          // 答对后隐藏；点错后保留，此时点了只跳详情页、不重复记错。
+          if (!_progress.resolved) ...[
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _tapUnknown,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  foregroundColor: AppColors.textSecondary,
+                  side: const BorderSide(color: AppColors.divider, width: 0.5),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  textStyle: text.labelMedium,
+                ),
+                child: const Text('不认识'),
+              ),
+            ),
+          ],
         ],
       ],
     );

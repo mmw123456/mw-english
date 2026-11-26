@@ -13,7 +13,7 @@ import 'word_detail_page.dart';
 /// 词库页：我的词表 + 离线查词。
 ///
 /// 数据来自本地 SQLite（assets/db/dict.sqlite 首次启动拷入）。
-/// 点任一词条进详情整页；顶部两个开关：排序（原序 / 随机）与遮盖中文。
+/// 点任一词条进详情整页；顶部两个开关：排序（原序 / 随机 / 添加时间）与遮盖中文。
 class WordsPage extends StatefulWidget {
   const WordsPage({super.key});
 
@@ -38,9 +38,14 @@ class _WordsPageState extends State<WordsPage> {
   List<WordEntry> _myWords = const [];
   List<DictEntry> _addedWords = const [];
 
-  /// 随机排序后的副本。true 时列表读它，数据库顺序不动。
-  bool _randomOrder = false;
+  /// 当前排序。三态循环，见 [_cycleOrder]。
+  _OrderMode _order = _OrderMode.original;
+
+  /// 随机排序后的副本。随机态读它，数据库顺序不动。
   List<WordEntry> _shuffled = const [];
+
+  /// 添加时间序：820 词没有时间戳字段，序号就是收藏顺序，按序号倒序（820→1）。
+  List<WordEntry> _byAddedAt = const [];
 
   bool _masked = false;
   final Set<String> _revealed = <String>{};
@@ -81,9 +86,10 @@ class _WordsPageState extends State<WordsPage> {
         _addedCount = counts[2];
         _myWords = words;
         _addedWords = added;
+        _byAddedAt = words.reversed.toList();
         _masked = masked;
         _loading = false;
-        if (_randomOrder) _shuffled = _shuffle(words);
+        if (_order == _OrderMode.random) _shuffled = _shuffle(words);
       });
     } catch (e) {
       if (!mounted) return;
@@ -100,10 +106,18 @@ class _WordsPageState extends State<WordsPage> {
     return list;
   }
 
-  void _toggleOrder() {
+  /// 排序三态循环（v0.6.2）：原序 → 随机 → 添加时间 → 原序。
+  ///
+  /// 只有进「随机」这一步重洗一次；「添加时间」和「原序」都是现成的顺序，
+  /// 不重洗、不写库。
+  void _cycleOrder() {
     setState(() {
-      _randomOrder = !_randomOrder;
-      if (_randomOrder) _shuffled = _shuffle(_myWords);
+      _order = switch (_order) {
+        _OrderMode.original => _OrderMode.random,
+        _OrderMode.random => _OrderMode.addedAt,
+        _OrderMode.addedAt => _OrderMode.original,
+      };
+      if (_order == _OrderMode.random) _shuffled = _shuffle(_myWords);
     });
   }
 
@@ -117,9 +131,11 @@ class _WordsPageState extends State<WordsPage> {
     });
   }
 
-  bool _isMasked(String key) => _masked && !_revealed.contains(key);
-
-  void _reveal(String key) => setState(() => _revealed.add(key));
+  /// 遮盖开着时点中文：没显示就显示，显示着就恢复遮盖（v0.6.2）。
+  /// 只在中文那一行接点击，行内其他地方仍走 [_openDetail]。
+  void _toggleReveal(String key) => setState(() {
+        if (!_revealed.remove(key)) _revealed.add(key);
+      });
 
   void _onQueryChanged(String raw) {
     _debounce?.cancel();
@@ -241,85 +257,99 @@ class _WordsPageState extends State<WordsPage> {
   }
 
   Widget _browse() {
-    final text = Theme.of(context).textTheme;
-    final words = _randomOrder ? _shuffled : _myWords;
+    final myWords = switch (_order) {
+      _OrderMode.original => _myWords,
+      _OrderMode.random => _shuffled,
+      _OrderMode.addedAt => _byAddedAt,
+    };
+
+    // 「添加时间」：自加词（added_at 倒序）排在 820 词前面；其余两种排后面。
+    final addedFirst = _order == _OrderMode.addedAt;
+    final myOffset = addedFirst ? _addedWords.length : 0;
+    final addedOffset = addedFirst ? 0 : myWords.length;
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-      itemCount: words.length + _addedWords.length + 1,
+      itemCount: myWords.length + _addedWords.length + 1,
       itemBuilder: (context, i) {
-        if (i == 0) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _LibCard(
-                      label: '我的词表',
-                      value: _addedCount > 0
-                          ? '$_myCount+$_addedCount'
-                          : '$_myCount',
-                      unit: '词',
-                      note: _addedCount > 0 ? '单词本 820 + 自加 $_addedCount' : '单词本 PDF 原序',
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _LibCard(
-                      label: '离线词典',
-                      value: _dictCount.toString().replaceAllMapped(
-                            RegExp(r'(\d)(?=(\d{3})+$)'),
-                            (m) => '${m[1]},',
-                          ),
-                      unit: '词',
-                      note: 'ECDICT 裁剪档',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Text(
-                    '词表',
-                    style: text.labelMedium?.copyWith(
-                      letterSpacing: 1.2,
-                      color: AppColors.textTertiary,
-                    ),
-                  ),
-                  const Spacer(),
-                  _OrderToggle(
-                    random: _randomOrder,
-                    onTap: _toggleOrder,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-            ],
-          );
-        }
+        if (i == 0) return _header();
 
-        final wi = i - 1;
-        if (wi < words.length) {
-          final entry = words[wi];
+        final j = i - 1;
+        final mi = j - myOffset;
+        if (mi >= 0 && mi < myWords.length) {
+          final entry = myWords[mi];
           return _WordRow(
             entry: entry,
-            masked: _isMasked('w-${entry.wordKey}'),
-            onReveal: () => _reveal('w-${entry.wordKey}'),
+            masked: _masked,
+            revealed: _revealed.contains('w-${entry.wordKey}'),
+            onToggleMask: () => _toggleReveal('w-${entry.wordKey}'),
             onTap: () => _openDetail(entry.wordKey, displayWord: entry.word),
           );
         }
 
-        final added = _addedWords[wi - words.length];
+        final added = _addedWords[j - addedOffset];
         return _AddedRow(
           entry: added,
-          masked: _isMasked('w-${added.word}'),
-          onReveal: () => _reveal('w-${added.word}'),
+          masked: _masked,
+          revealed: _revealed.contains('w-${added.word}'),
+          onToggleMask: () => _toggleReveal('w-${added.word}'),
           onTap: () => _openDetail(added.word, displayWord: added.word),
           onRemove: () => _removeAdded(added.word, added.word),
         );
       },
+    );
+  }
+
+  /// 列表头部：两张数量卡 + 排序切换。
+  Widget _header() {
+    final text = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _LibCard(
+                label: '我的词表',
+                value: _addedCount > 0 ? '$_myCount+$_addedCount' : '$_myCount',
+                unit: '词',
+                note: _addedCount > 0 ? '单词本 820 + 自加 $_addedCount' : '单词本 PDF 原序',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _LibCard(
+                label: '离线词典',
+                value: _dictCount.toString().replaceAllMapped(
+                      RegExp(r'(\d)(?=(\d{3})+$)'),
+                      (m) => '${m[1]},',
+                    ),
+                unit: '词',
+                note: 'ECDICT 裁剪档',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            Text(
+              '词表',
+              style: text.labelMedium?.copyWith(
+                letterSpacing: 1.2,
+                color: AppColors.textTertiary,
+              ),
+            ),
+            const Spacer(),
+            _OrderToggle(
+              mode: _order,
+              onTap: _cycleOrder,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+      ],
     );
   }
 
@@ -339,8 +369,9 @@ class _WordsPageState extends State<WordsPage> {
           for (final e in _hitMy)
             _WordRow(
               entry: e,
-              masked: _isMasked('w-${e.wordKey}'),
-              onReveal: () => _reveal('w-${e.wordKey}'),
+              masked: _masked,
+              revealed: _revealed.contains('w-${e.wordKey}'),
+              onToggleMask: () => _toggleReveal('w-${e.wordKey}'),
               onTap: () => _openDetail(e.wordKey, displayWord: e.word),
             ),
           const SizedBox(height: 24),
@@ -350,8 +381,9 @@ class _WordsPageState extends State<WordsPage> {
           for (final e in _hitAdded)
             _AddedRow(
               entry: e,
-              masked: _isMasked('w-${e.word}'),
-              onReveal: () => _reveal('w-${e.word}'),
+              masked: _masked,
+              revealed: _revealed.contains('w-${e.word}'),
+              onToggleMask: () => _toggleReveal('w-${e.word}'),
               onTap: () => _openDetail(e.word, displayWord: e.word),
               onRemove: () => _removeAdded(e.word, e.word),
             ),
@@ -362,8 +394,9 @@ class _WordsPageState extends State<WordsPage> {
           for (final e in _hitDict)
             _DictRow(
               entry: e,
-              masked: _isMasked('w-${e.word}'),
-              onReveal: () => _reveal('w-${e.word}'),
+              masked: _masked,
+              revealed: _revealed.contains('w-${e.word}'),
+              onToggleMask: () => _toggleReveal('w-${e.word}'),
               onTap: () => _openDetail(e.word, displayWord: e.word),
             ),
         ],
@@ -435,16 +468,26 @@ class _SearchField extends StatelessWidget {
   }
 }
 
-/// 排序切换：原序 / 随机。点一次随机重排一次，不动数据库顺序。
-class _OrderToggle extends StatelessWidget {
-  const _OrderToggle({required this.random, required this.onTap});
+/// 词表排序。三态循环：原序 → 随机 → 添加时间 → 原序（v0.6.2）。
+enum _OrderMode { original, random, addedAt }
 
-  final bool random;
+/// 排序切换按钮。文案跟当前状态走；点一次进下一态，随机态每次进都重洗。
+class _OrderToggle extends StatelessWidget {
+  const _OrderToggle({required this.mode, required this.onTap});
+
+  final _OrderMode mode;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final on = mode != _OrderMode.original;
+
+    final (icon, label) = switch (mode) {
+      _OrderMode.original => (Icons.format_list_numbered_rounded, '原序'),
+      _OrderMode.random => (Icons.shuffle_rounded, '随机'),
+      _OrderMode.addedAt => (Icons.schedule_rounded, '添加时间'),
+    };
 
     return InkWell(
       onTap: onTap,
@@ -454,15 +497,15 @@ class _OrderToggle extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              random ? Icons.shuffle_rounded : Icons.format_list_numbered_rounded,
+              icon,
               size: 14,
-              color: random ? AppColors.accent : AppColors.textTertiary,
+              color: on ? AppColors.accent : AppColors.textTertiary,
             ),
             const SizedBox(width: 5),
             Text(
-              random ? '随机' : '原序',
+              label,
               style: text.labelSmall?.copyWith(
-                color: random ? AppColors.accent : AppColors.textTertiary,
+                color: on ? AppColors.accent : AppColors.textTertiary,
               ),
             ),
           ],
@@ -477,13 +520,17 @@ class _WordRow extends StatelessWidget {
     required this.entry,
     required this.onTap,
     required this.masked,
-    required this.onReveal,
+    required this.revealed,
+    required this.onToggleMask,
   });
 
   final WordEntry entry;
   final VoidCallback onTap;
   final bool masked;
-  final VoidCallback onReveal;
+
+  /// 遮盖开着时，这一行当前是否已显示释义。
+  final bool revealed;
+  final VoidCallback onToggleMask;
 
   @override
   Widget build(BuildContext context) {
@@ -531,15 +578,12 @@ class _WordRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  if (masked)
-                    _MaskChineseLine(onTap: onReveal)
-                  else
-                    Text(
-                      entry.meaningPdf.replaceAll('\n', ' '),
-                      style: text.bodySmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  _MeaningBlock(
+                    text: entry.meaningPdf.replaceAll('\n', ' '),
+                    masked: masked,
+                    revealed: revealed,
+                    onToggle: onToggleMask,
+                  ),
                 ],
               ),
             ),
@@ -556,14 +600,16 @@ class _AddedRow extends StatelessWidget {
     required this.onTap,
     required this.onRemove,
     required this.masked,
-    required this.onReveal,
+    required this.revealed,
+    required this.onToggleMask,
   });
 
   final DictEntry entry;
   final VoidCallback onTap;
   final VoidCallback onRemove;
   final bool masked;
-  final VoidCallback onReveal;
+  final bool revealed;
+  final VoidCallback onToggleMask;
 
   @override
   Widget build(BuildContext context) {
@@ -595,15 +641,12 @@ class _AddedRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  if (masked)
-                    _MaskChineseLine(onTap: onReveal)
-                  else
-                    Text(
-                      entry.translation.replaceAll('\n', ' / '),
-                      style: text.bodySmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  _MeaningBlock(
+                    text: entry.translation.replaceAll('\n', ' / '),
+                    masked: masked,
+                    revealed: revealed,
+                    onToggle: onToggleMask,
+                  ),
                 ],
               ),
             ),
@@ -624,13 +667,15 @@ class _DictRow extends StatelessWidget {
     required this.entry,
     required this.onTap,
     required this.masked,
-    required this.onReveal,
+    required this.revealed,
+    required this.onToggleMask,
   });
 
   final DictEntry entry;
   final VoidCallback onTap;
   final bool masked;
-  final VoidCallback onReveal;
+  final bool revealed;
+  final VoidCallback onToggleMask;
 
   @override
   Widget build(BuildContext context) {
@@ -665,18 +710,50 @@ class _DictRow extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 3),
-            if (masked)
-              _MaskChineseLine(onTap: onReveal)
-            else
-              Text(
-                entry.translation.replaceAll('\n', ' / '),
-                style: text.bodySmall,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+            _MeaningBlock(
+              text: entry.translation.replaceAll('\n', ' / '),
+              masked: masked,
+              revealed: revealed,
+              onToggle: onToggleMask,
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 释义那一行，三种状态（v0.6.2）：
+/// - 没开遮盖：正常显示，点了进详情页（由外层 InkWell 接）
+/// - 遮盖且未显示：一条灰条 +「点一下显示」
+/// - 遮盖且已显示：显示释义本身，再点同一处恢复遮盖
+///
+/// 只有文字这一块接点击，行内其他地方仍归外层跳详情页，两者不冲突。
+class _MeaningBlock extends StatelessWidget {
+  const _MeaningBlock({
+    required this.text,
+    required this.masked,
+    required this.revealed,
+    required this.onToggle,
+  });
+
+  final String text;
+  final bool masked;
+  final bool revealed;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+
+    if (!masked) {
+      return Text(text, style: style, maxLines: 2, overflow: TextOverflow.ellipsis);
+    }
+    if (!revealed) return _MaskChineseLine(onTap: onToggle);
+    return GestureDetector(
+      onTap: onToggle,
+      behavior: HitTestBehavior.opaque,
+      child: Text(text, style: style, maxLines: 2, overflow: TextOverflow.ellipsis),
     );
   }
 }

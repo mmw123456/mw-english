@@ -33,7 +33,7 @@ class WordDao {
     return rows.map(WordEntry.fromRow).toList();
   }
 
-  /// 在我的词表里按单词模糊查。
+  /// 在我的词表里按单词前缀查（v0.6.2：只匹配开头，不再匹配中间）。
   Future<List<WordEntry>> searchMyWords(String query, {int limit = 60}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
@@ -47,12 +47,12 @@ class WordDao {
                     ELSE 2 END, no ASC
       LIMIT ?4
       ''',
-      ['%$q%', q, '$q%', limit],
+      ['$q%', q, '$q%', limit],
     );
     return rows.map(WordEntry.fromRow).toList();
   }
 
-  /// 在离线词典里查词。精确命中的排最前，其次前缀，再其次包含。
+  /// 在离线词典里按前缀查词。精确命中的排最前，其余按前缀（v0.6.2）。
   Future<List<DictEntry>> searchDictionary(String query, {int limit = 40}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
@@ -67,7 +67,7 @@ class WordDao {
                CASE WHEN frq = 0 THEN 999999 ELSE frq END ASC
       LIMIT ?4
       ''',
-      ['%$q%', q, '$q%', limit],
+      ['$q%', q, '$q%', limit],
     );
     return rows.map(DictEntry.fromRow).toList();
   }
@@ -100,7 +100,7 @@ class WordDao {
     return rows.map(DictEntry.fromRow).toList();
   }
 
-  /// 自加词里按单词模糊查。
+  /// 自加词里按单词前缀查。
   Future<List<DictEntry>> searchAddedWords(String query, {int limit = 20}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
@@ -115,7 +115,7 @@ class WordDao {
                     ELSE 2 END, u.added_at DESC
       LIMIT ?4
       ''',
-      ['%$q%', q, '$q%', limit],
+      ['$q%', q, '$q%', limit],
     );
     return rows.map(DictEntry.fromRow).toList();
   }
