@@ -33,11 +33,35 @@ class WordDao {
     return rows.map(WordEntry.fromRow).toList();
   }
 
-  /// 在我的词表里按单词前缀查（v0.6.2：只匹配开头，不再匹配中间）。
+  /// 查询里有没有汉字。
+  ///
+  /// 中文查词没有「前缀」这回事：释义一律以词性或编号开头（`vt. 传送…`），
+  /// 按开头匹配等于永远搜不到。所以**英文仍只匹配单词开头**（v0.6.2 的规则
+  /// 不变，避免搜 no 带出 indigenous），**中文改走释义包含**（v0.6.7）。
+  static final RegExp _cjk = RegExp(r'[\u4e00-\u9fff]');
+
+  static bool _isChinese(String q) => _cjk.hasMatch(q);
+
+  /// 在我的词表里查：英文按单词前缀，中文按释义包含（v0.6.7）。
   Future<List<WordEntry>> searchMyWords(String query, {int limit = 60}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
     final db = await AppDatabase.open();
+
+    if (_isChinese(q)) {
+      // 两段释义都查：PDF 原文与 ECDICT 补全，任一段命中就算。
+      final rows = await db.rawQuery(
+        '''
+        SELECT * FROM my_words
+        WHERE meaning_pdf LIKE ?1 OR meaning_ecdict LIKE ?1
+        ORDER BY no ASC
+        LIMIT ?2
+        ''',
+        ['%$q%', limit],
+      );
+      return rows.map(WordEntry.fromRow).toList();
+    }
+
     final rows = await db.rawQuery(
       '''
       SELECT * FROM my_words
@@ -52,11 +76,26 @@ class WordDao {
     return rows.map(WordEntry.fromRow).toList();
   }
 
-  /// 在离线词典里按前缀查词。精确命中的排最前，其余按前缀（v0.6.2）。
+  /// 在离线词典里查词：英文精确 → 前缀（v0.6.2），中文按释义包含（v0.6.7）。
   Future<List<DictEntry>> searchDictionary(String query, {int limit = 40}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
     final db = await AppDatabase.open();
+
+    if (_isChinese(q)) {
+      final rows = await db.rawQuery(
+        '''
+        SELECT * FROM words
+        WHERE translation LIKE ?1
+        ORDER BY CASE WHEN frq = 0 THEN 999999 ELSE frq END ASC,
+                 word ASC
+        LIMIT ?2
+        ''',
+        ['%$q%', limit],
+      );
+      return rows.map(DictEntry.fromRow).toList();
+    }
+
     final rows = await db.rawQuery(
       '''
       SELECT * FROM words
@@ -100,11 +139,26 @@ class WordDao {
     return rows.map(DictEntry.fromRow).toList();
   }
 
-  /// 自加词里按单词前缀查。
+  /// 自加词里查：英文按单词前缀，中文按释义包含（v0.6.7）。
   Future<List<DictEntry>> searchAddedWords(String query, {int limit = 20}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
     final db = await AppDatabase.open();
+
+    if (_isChinese(q)) {
+      final rows = await db.rawQuery(
+        '''
+        SELECT w.* FROM user_added_words u
+        JOIN words w ON w.word = u.word_key
+        WHERE w.translation LIKE ?1
+        ORDER BY u.added_at DESC
+        LIMIT ?2
+        ''',
+        ['%$q%', limit],
+      );
+      return rows.map(DictEntry.fromRow).toList();
+    }
+
     final rows = await db.rawQuery(
       '''
       SELECT w.* FROM user_added_words u
