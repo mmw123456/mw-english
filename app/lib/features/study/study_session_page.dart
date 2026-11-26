@@ -494,55 +494,53 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   /// 单词区块：正文卡片，**不做玻璃**（压字的区域要稳，背景变化不能透上来）。
-  /// 只有里面那颗「发音」是控件，走玻璃。
+  /// 发音是控件，放在卡片**外面**——压在卡片里的话，背后是不透明底，
+  /// 玻璃就只剩 tint 和亮边，没有东西可弯，等于白做。
   Widget _wordHead(StudyCard card) {
     final theme = Theme.of(context);
     final text = theme.textTheme;
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: LiquidGlass.sheet,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(card.word, style: text.displaySmall),
-          const SizedBox(height: 12),
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: LiquidGlass.sheet,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(card.word, style: text.displaySmall),
               if (card.phonetic.isNotEmpty) ...[
-                Text(
-                  '/${card.phonetic}/',
-                  style: text.bodyLarge,
-                ),
-                const SizedBox(width: 12),
+                const SizedBox(height: 8),
+                Text('/${card.phonetic}/', style: text.bodyLarge),
               ],
-              GlassSurface(
-                onTap: () => _speak(card.word),
-                radius: LiquidGlass.bevel,
-                blur: 4,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.volume_up_rounded,
-                        size: 16, color: LiquidGlass.textPrimary),
-                    const SizedBox(width: 6),
-                    // 玻璃上的中文：16 / 700，细字会碎在高光边上。
-                    Text('发音',
-                        style: text.labelLarge
-                            ?.copyWith(color: LiquidGlass.textPrimary)),
-                  ],
-                ),
-              ),
             ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 14),
+        GlassSurface(
+          onTap: () => _speak(card.word),
+          radius: LiquidGlass.bevel,
+          blur: 4,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.volume_up_rounded,
+                  size: 16, color: LiquidGlass.textPrimary),
+              const SizedBox(width: 6),
+              // 玻璃上的中文：16 / 700，细字会碎在高光边上。
+              Text('发音',
+                  style:
+                      text.labelLarge?.copyWith(color: LiquidGlass.textPrimary)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
