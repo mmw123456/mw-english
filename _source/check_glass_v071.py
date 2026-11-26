@@ -164,8 +164,9 @@ expect_new = {
     "app/shaders/liquid_glass.frag",
     "app/test/glass_refraction_test.dart",
 }
-check("新增文件只有外壳内边距 / shader / 测试",
-      untracked == expect_new, str(sorted(untracked - expect_new)))
+# 提交后这些文件不再是 untracked，空集也算过；只拒绝白名单以外的新文件。
+bad_new = untracked - expect_new
+check("没有白名单外的新文件", not bad_new, str(sorted(bad_new)))
 
 print("== 6. 版本与测试 ==")
 
