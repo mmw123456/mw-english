@@ -179,7 +179,11 @@ def words_checks(src):
 def version_checks():
     with open(os.path.join(APP, "pubspec.yaml"), encoding="utf-8") as f:
         pub = f.read()
-    check("版本号 0.6.2+8", "version: 0.6.2+8" in pub)
+    # 只要求「不低于 0.6.2」：这个脚本验的是 v0.6.2 那四条的行为，
+    # 后面的版本继续沿用，不该被版本号卡住。
+    m = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)", pub, re.M)
+    ok = bool(m) and tuple(int(x) for x in m.groups()[:3]) >= (0, 6, 2)
+    check("版本号 ≥ 0.6.2", ok, pub.splitlines()[4] if pub else "")
 
 
 def main():

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/theme/app_colors.dart';
+import '../../app/theme/study_preview_theme.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
@@ -21,17 +21,37 @@ import '../words/word_detail_page.dart';
 /// - 点对：变绿，500ms 后自动走
 /// - 新词答对、或答错后才答对 → 先进详情整页，出来再下一张
 /// - 「不认识」（v0.6.2）：按首次答错记，直接进详情整页；已记过错的卡只跳详情
-class StudySessionPage extends StatefulWidget {
+///
+/// 主题（v0.6.3 预览）：整页套 [StudyPreviewTheme.m3]，只有这一屏走 Material 3；
+/// 行为逻辑与 v0.6.2 完全一致，改的只有颜色、圆角、字阶和按压反馈。
+class StudySessionPage extends StatelessWidget {
   const StudySessionPage({this.onlyReview = false, super.key});
 
   /// 只复习，不上新词。
   final bool onlyReview;
 
   @override
-  State<StudySessionPage> createState() => _StudySessionPageState();
+  Widget build(BuildContext context) {
+    // Theme 放在 State 外面，页面内所有组件（含 Card / Button 的默认形状）
+    // 才会真正读到 M3 这一套。
+    return Theme(
+      data: StudyPreviewTheme.m3,
+      child: _StudySessionView(onlyReview: onlyReview),
+    );
+  }
 }
 
-class _StudySessionPageState extends State<StudySessionPage> {
+class _StudySessionView extends StatefulWidget {
+  const _StudySessionView({this.onlyReview = false});
+
+  /// 只复习，不上新词。
+  final bool onlyReview;
+
+  @override
+  State<_StudySessionView> createState() => _StudySessionPageState();
+}
+
+class _StudySessionPageState extends State<_StudySessionView> {
   static const _dao = StudyDao();
 
   final List<StudyCard> _queue = [];
@@ -236,13 +256,13 @@ class _StudySessionPageState extends State<StudySessionPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.background,
         leading: IconButton(
           onPressed: _close,
-          icon: const Icon(Icons.close_rounded, size: 22),
+          icon: const Icon(Icons.close_rounded),
         ),
         title: Text(_title()),
         actions: [
@@ -252,20 +272,19 @@ class _StudySessionPageState extends State<StudySessionPage> {
             IconButton(
               tooltip: '词条详情',
               onPressed: () => _openDetail(_card!.wordKey),
-              icon: const Icon(Icons.menu_book_outlined, size: 20),
+              icon: const Icon(Icons.menu_book_outlined),
             ),
         ],
         bottom: _loading || _session == null
             ? null
             : PreferredSize(
-                preferredSize: const Size.fromHeight(2),
+                // 4 = M3 进度条默认轨道高度。
+                preferredSize: const Size.fromHeight(4),
                 child: LinearProgressIndicator(
                   value: _queue.isEmpty
                       ? 0
                       : (_index / _queue.length).clamp(0.0, 1.0),
-                  minHeight: 2,
-                  backgroundColor: AppColors.divider,
-                  color: AppColors.accent,
+                  backgroundColor: scheme.surfaceContainerHighest,
                 ),
               ),
       ),
@@ -294,10 +313,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
       return Center(
         child: Text(
           _error!,
-          style: Theme.of(context)
-              .textTheme
-              .bodyMedium
-              ?.copyWith(color: AppColors.textSecondary),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
         ),
       );
     }
@@ -314,7 +332,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
   }
 
   Widget _emptyState() {
-    final text = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final scheme = theme.colorScheme;
     final gap = _session?.quota.gapDays ?? 0;
     return Center(
       child: Padding(
@@ -322,17 +342,17 @@ class _StudySessionPageState extends State<StudySessionPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.check_circle_outline_rounded,
-                size: 42, color: AppColors.known),
+            Icon(Icons.check_circle_outline_rounded,
+                size: 42, color: scheme.primary),
             const SizedBox(height: 16),
-            Text('今天没有要学的词', style: text.titleSmall),
+            Text('今天没有要学的词', style: text.titleMedium),
             const SizedBox(height: 8),
             Text(
               gap >= 3
                   ? '断档 $gap 天，今天的复习已经清完。明天继续。'
                   : '复习清完了，新词配额也用完了。明天再来。',
               textAlign: TextAlign.center,
-              style: text.bodySmall,
+              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 24),
             OutlinedButton(
@@ -346,7 +366,9 @@ class _StudySessionPageState extends State<StudySessionPage> {
   }
 
   Widget _cardBody(StudyCard card) {
-    final text = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final scheme = theme.colorScheme;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,42 +380,30 @@ class _StudySessionPageState extends State<StudySessionPage> {
             if (card.box > 0)
               Text(
                 '箱 ${card.box}',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
               ),
           ],
         ),
-        const SizedBox(height: 26),
+        const SizedBox(height: 12),
         _wordHead(card),
-        const SizedBox(height: 34),
+        const SizedBox(height: 20),
         if (card.options.isEmpty)
           _brokenCard()
         else ...[
           Text(
             '选出正确的中文意思',
-            style: text.labelSmall?.copyWith(
-              color: AppColors.textTertiary,
-              letterSpacing: 1.2,
-            ),
+            style: text.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           _optionGrid(card),
           // 「不认识」：全宽、次要描边样式，跟四个选项明显不是一类（v0.6.2）。
           // 答对后隐藏；点错后保留，此时点了只跳详情页、不重复记错。
           if (!_progress.resolved) ...[
-            const SizedBox(height: 22),
+            const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton(
                 onPressed: _tapUnknown,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  foregroundColor: AppColors.textSecondary,
-                  side: const BorderSide(color: AppColors.divider, width: 0.5),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  textStyle: text.labelMedium,
-                ),
                 child: const Text('不认识'),
               ),
             ),
@@ -434,88 +444,83 @@ class _StudySessionPageState extends State<StudySessionPage> {
   }
 
   Widget _badge(StudyCard card) {
+    final scheme = Theme.of(context).colorScheme;
     final label = card.isNew ? '新词' : (card.isRetest ? '今日重测' : '复习');
     return Text(
       label,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: card.isNew ? AppColors.accent : AppColors.textSecondary,
-            letterSpacing: 1.2,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: card.isNew ? scheme.primary : scheme.onSurfaceVariant,
           ),
     );
   }
 
+  /// 单词区块：三级深浅里的中间一档（surfaceContainer），整块是一张 M3 卡。
   Widget _wordHead(StudyCard card) {
-    final text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          card.word,
-          style: text.displaySmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.5,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final scheme = theme.colorScheme;
+
+    return Card.filled(
+      color: scheme.surfaceContainer,
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (card.phonetic.isNotEmpty) ...[
-              Text(
-                '/${card.phonetic}/',
-                style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
-              ),
-              const SizedBox(width: 12),
-            ],
-            InkWell(
-              onTap: () => _speak(card.word),
-              borderRadius: BorderRadius.circular(20),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(20),
+            Text(card.word, style: text.displaySmall),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (card.phonetic.isNotEmpty) ...[
+                  Text(
+                    '/${card.phonetic}/',
+                    style: text.bodyLarge
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                FilledButton.tonalIcon(
+                  onPressed: () => _speak(card.word),
+                  icon: const Icon(Icons.volume_up_rounded),
+                  label: const Text('发音'),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.volume_up_rounded,
-                        size: 15, color: AppColors.accent),
-                    const SizedBox(width: 5),
-                    Text(
-                      '发音',
-                      style: text.labelSmall?.copyWith(color: AppColors.accent),
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 
   Widget _optionTile(int i, String label) {
-    final text = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final scheme = theme.colorScheme;
     final state = _progress.stateOf(i);
 
-    var border = AppColors.divider;
-    var bg = AppColors.surface;
-    var fg = AppColors.textPrimary;
-    double width = 0.5;
+    // 三级深浅 + 容器角色（v0.6.3 预览）：未选 = surfaceContainerHigh，
+    // 选对 = primaryContainer，点错 = errorContainer，答完后剩下的保持
+    // surfaceContainerHigh 但文字降到 onSurfaceVariant。
+    var bg = scheme.surfaceContainerHigh;
+    var fg = scheme.onSurface;
+    var letterFg = scheme.onSurfaceVariant;
+    IconData? mark;
 
     switch (state) {
       case OptionState.correct:
-        border = AppColors.known;
-        bg = AppColors.known.withValues(alpha: 0.14);
-        fg = AppColors.known;
-        width = 1;
+        bg = scheme.primaryContainer;
+        fg = scheme.onPrimaryContainer;
+        letterFg = scheme.onPrimaryContainer;
+        mark = Icons.check_rounded;
       case OptionState.wrong:
-        border = AppColors.unknown.withValues(alpha: 0.6);
-        bg = AppColors.unknown.withValues(alpha: 0.08);
-        fg = AppColors.textTertiary;
-        width = 1;
+        bg = scheme.errorContainer;
+        fg = scheme.onErrorContainer;
+        letterFg = scheme.onErrorContainer;
+        mark = Icons.close_rounded;
       case OptionState.dimmed:
-        fg = AppColors.textTertiary;
+        fg = scheme.onSurfaceVariant;
       case OptionState.neutral:
         break;
     }
@@ -524,41 +529,34 @@ class _StudySessionPageState extends State<StudySessionPage> {
         state == OptionState.correct ||
         state == OptionState.dimmed;
 
-    return InkWell(
-      onTap: disabled ? null : () => _tap(i),
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        width: double.infinity,
-        constraints: const BoxConstraints(minHeight: 76),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: border, width: width),
-        ),
-        child: Row(
-          children: [
-            Text(
-              String.fromCharCode(65 + i),
-              style: text.labelSmall?.copyWith(
-                color: state == OptionState.correct
-                    ? AppColors.known
-                    : AppColors.textTertiary,
-              ),
+    return Card.filled(
+      color: bg,
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: disabled ? null : () => _tap(i),
+        child: ConstrainedBox(
+          // 76 沿用 v0.6.1 的最小高度：保证长释义与短释义同高、手指好点。
+          constraints: const BoxConstraints(minHeight: 76),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Text(
+                  String.fromCharCode(65 + i),
+                  style: text.labelLarge?.copyWith(color: letterFg),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: text.titleMedium?.copyWith(color: fg),
+                  ),
+                ),
+                if (mark != null) Icon(mark, color: fg),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: text.bodyMedium?.copyWith(color: fg, height: 1.5),
-              ),
-            ),
-            if (state == OptionState.correct)
-              const Icon(Icons.check_rounded, size: 18, color: AppColors.known),
-            if (state == OptionState.wrong)
-              const Icon(Icons.close_rounded, size: 16, color: AppColors.unknown),
-          ],
+          ),
         ),
       ),
     );
@@ -566,13 +564,15 @@ class _StudySessionPageState extends State<StudySessionPage> {
 
   /// 释义缺失时的兜底：不记分、不阻塞，直接跳过。
   Widget _brokenCard() {
-    final text = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '这个词没有可用释义，跳过。',
-          style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
+          style: theme.textTheme.bodyMedium
+              ?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 16),
         OutlinedButton(onPressed: _next, child: const Text('跳过')),
@@ -592,8 +592,7 @@ class _StudySessionPageState extends State<StudySessionPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('这一轮结束了',
-                style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text('这一轮结束了', style: text.headlineSmall),
             const SizedBox(height: 20),
             _summaryRow('新词', '$_newDone'),
             _summaryRow('复习', '$_reviewDone'),
@@ -615,15 +614,17 @@ class _StudySessionPageState extends State<StudySessionPage> {
   }
 
   Widget _summaryRow(String label, String value) {
-    final text = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
           Text(label,
-              style: text.bodyMedium?.copyWith(color: AppColors.textSecondary)),
+              style: text.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const Spacer(),
-          Text(value, style: text.titleSmall),
+          Text(value, style: text.titleMedium),
         ],
       ),
     );
