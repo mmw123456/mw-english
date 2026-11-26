@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_defaults.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 
 /// 版本行文案（版本号跟 pubspec 走）。
@@ -11,7 +12,7 @@ import '../../app/theme/liquid_glass.dart';
 /// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.7.5 (2020)';
+  const base = '0.7.6 (2021)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }
@@ -68,7 +69,7 @@ class _ProfilePageState extends State<ProfilePage>
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(AppTheme.cardRadius),
               border: Border.all(color: AppColors.divider, width: 0.5),
             ),
             child: Row(
@@ -97,7 +98,7 @@ class _ProfilePageState extends State<ProfilePage>
               ],
             ),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 20),
           const _GroupLabel('学习'),
           const _Tile(
             icon: Icons.tune,
@@ -105,11 +106,11 @@ class _ProfilePageState extends State<ProfilePage>
             value: '每日 ${AppDefaults.dailyNewWordTarget} 词',
           ),
           const _Tile(icon: Icons.timeline, title: '复习节奏', value: 'Leitner 六箱'),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           const _GroupLabel('数据'),
           const _Tile(icon: Icons.file_download_outlined, title: '导出进度', value: '未接'),
           const _Tile(icon: Icons.file_upload_outlined, title: '导入进度', value: '未接'),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           const _GroupLabel('关于'),
           _Tile(
             icon: Icons.article_outlined,
@@ -171,10 +172,10 @@ class _Tile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
           border: Border.all(color: AppColors.divider, width: 0.5),
         ),
         child: Row(

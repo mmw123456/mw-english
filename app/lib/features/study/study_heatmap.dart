@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 import '../../data/dao/study_dao.dart';
 
 /// 学习热力图（v0.7.4）。
@@ -21,6 +22,10 @@ import '../../data/dao/study_dao.dart';
 /// 整张图一天都没记时，标题下多一行「从今天开始记」；今天那格加 1.5px
 /// 墨 60% 描边，跟历史格分开。蓝阶四档没动；格子尺寸改为向下取到 0.1px，
 /// 12 列严格不超可用宽（超窄容器里也不会缺一列）。
+///
+/// v0.7.6 修今天格：v0.7.5 的描边是画在 `boxShadow` 上的实心墨投影，格子
+/// 底色半透明，投影透上来把今天画成实心黑（被读成「今天学得最多」，正好
+/// 反了）。现在今天 / 选中都只用前景描边环，填充一律不动。
 class StudyHeatmap extends StatefulWidget {
   const StudyHeatmap({
     required this.totals,
@@ -130,7 +135,7 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
@@ -224,6 +229,18 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
     final isToday = key == StudyDao.dayKey(_today);
     final radius = BorderRadius.circular(3);
 
+    // 描边环（v0.7.6）：今天 = 墨 60% 1.5px；其他被选中的格子 = 墨 90% 1px。
+    //
+    // v0.7.5 这里用的是 `boxShadow`（实心墨 + 1.2 扩散）。坑：格子底色是
+    // **半透明**的（空格墨 5%、蓝阶 25–100% 也带 alpha），实心墨投影从背后
+    // 透出来，整格变成实心黑 —— 热力图的读法是「越深学得越多」，实心黑
+    // 恰好把「今天、还没学」画成「今天学得最多」。改成前景描边环：
+    // 只画边，不碰填充，也不占布局。
+    final Color? ringColor = isToday
+        ? StudyHeatmap.todayBorder
+        : (selected ? AppColors.textPrimary : null);
+    final double ringWidth = isToday ? 1.5 : 1.0;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => setState(() => _selected = date),
@@ -240,24 +257,14 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
             border: total == 0
                 ? Border.all(color: AppColors.divider, width: 0.5)
                 : null,
-            // 选中格加一圈墨边，点完知道点的是哪一个。
-            // 用 boxShadow 不用 border：border 会挤压内部填充，格子大小不变。
-            boxShadow: selected
-                ? const <BoxShadow>[
-                    BoxShadow(color: AppColors.textPrimary, spreadRadius: 1.2),
-                  ]
-                : null,
           ),
-          // 今天：1.5px 墨 60% 前景描边。不占布局，不缩填充。
-          foregroundDecoration: isToday
-              ? BoxDecoration(
+          // 今天 / 选中的格子：只加一圈前景描边，不铺填充（v0.7.6）。
+          foregroundDecoration: ringColor == null
+              ? null
+              : BoxDecoration(
                   borderRadius: radius,
-                  border: Border.all(
-                    color: StudyHeatmap.todayBorder,
-                    width: 1.5,
-                  ),
-                )
-              : null,
+                  border: Border.all(color: ringColor, width: ringWidth),
+                ),
         ),
       ),
     );

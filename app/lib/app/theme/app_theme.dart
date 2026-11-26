@@ -17,6 +17,27 @@ class AppTheme {
   /// 英文单词用同一个字族，靠字形区分；不额外引入衬线体，避免包体和字形不一致。
   static const String fontFamily = 'NotoSansSC';
 
+  /// 内容卡圆角（v0.7.6）：全站纸面卡一个值。
+  ///
+  /// 审计前这里散着 20 / 18 / 16 / 14 四个值（任务卡与热力图 20、数字卡与
+  /// 词库卡 16、详情页与我的页 18、tile 与阅读页说明条 14）。取 18 —— 它
+  /// 已经是 [cardTheme] 和详情页 `_paperCard` 在用的值，也就是主题里唯一
+  /// 被硬编码过的卡片圆角，不发明新值。列表行 / 胶囊是另一层，不套这个。
+  static const double cardRadius = 18;
+
+  /// 等宽数字（v0.7.6）：数字变化时宽度不跳。
+  ///
+  /// 只用已打包的思源黑体的 `tnum` 特性，**不换字体、不加字体文件**。
+  /// 字体不支持时系统会忽略，画面无变化，不做兜底渲染。
+  static const List<FontFeature> tabular = <FontFeature>[
+    FontFeature.tabularFigures(),
+  ];
+
+  /// 给数字文本套等宽。语义上「这个 Text 是数字」的地方都用它，别手抄
+  /// `fontFeatures`。
+  static TextStyle numeric(TextStyle? base) =>
+      (base ?? const TextStyle()).copyWith(fontFeatures: tabular);
+
   /// 全局唯一主题。[brightness] 必须跟纸底走 light，否则系统控件
   /// （进度条、涟漪、图标默认色）会按深色算，落到纸上全是白字。
   static final ThemeData light = _build();
@@ -74,7 +95,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(cardRadius),
         ),
       ),
       // 主按钮：墨底纸字。纸上唯一能撑起「主操作」的还是实心墨块。

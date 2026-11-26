@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
@@ -13,7 +14,7 @@ import '../../data/tts/speech.dart';
 /// 不投影 —— 投影留给浮在纸上的玻璃控件。
 const BoxDecoration _paperCard = BoxDecoration(
   color: AppColors.surface,
-  borderRadius: BorderRadius.all(Radius.circular(18)),
+  borderRadius: BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
   border: Border.fromBorderSide(
     BorderSide(color: AppColors.divider, width: 0.5),
   ),
@@ -212,7 +213,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(24, 10, 24, 8),
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
         ),
@@ -253,10 +254,10 @@ class _WordDetailPageState extends State<WordDetailPage> {
     final root = kRootWhitelist[d.wordKey];
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 40),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
       children: [
         _head(d),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         if (d.meaningPdf.isNotEmpty) ...[
           _sourceBlock(
             key: 'pdf',
@@ -264,7 +265,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
             body: d.meaningPdf,
             note: d.pdfTruncated ? 'PDF 里这条被「…」截断过，完整词义看下方词典补全' : null,
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
         ],
         _sourceBlock(
           key: 'ecdict',
@@ -273,7 +274,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           dim: d.meaningEcdict.isEmpty,
         ),
         if (d.forms.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 20),
           _Section(
             title: '单词变形',
             child: Wrap(
@@ -287,7 +288,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           ),
         ],
         if (root != null) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 20),
           _Section(
             title: '前后缀分析',
             child: Column(
@@ -318,7 +319,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           ),
         ],
         if (d.synonyms.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 20),
           _Section(
             title: '近义词',
             child: Column(
@@ -338,7 +339,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           ),
         ],
         if (d.nearWords.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 20),
           _Section(
             title: '形近词',
             child: Column(
@@ -357,7 +358,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           ),
         ],
         if (d.tag.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 20),
           Text(
             d.tag.toUpperCase(),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(

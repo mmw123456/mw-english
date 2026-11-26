@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
+import '../../app/widgets/press_scale.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import 'study_heatmap.dart';
@@ -143,7 +145,7 @@ class _StudyPageState extends State<StudyPage>
                       ? null
                       : () => _start(onlyReview: true),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 20),
                 _StatsRow(
                   dayNumber: _dayNumber,
                   mastered: _stats.mastered,
@@ -252,13 +254,13 @@ class _StatBlock extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(value, style: text.titleLarge),
+          Text(value, style: AppTheme.numeric(text.titleLarge)),
           const SizedBox(height: 4),
           Text(label, style: text.labelSmall),
         ],
@@ -306,6 +308,9 @@ class _RuleNote extends StatelessWidget {
 /// 玻璃只做控件层：0 磨砂（胶囊上 1px 模糊也看不出来，省一层 saveLayer）、
 /// 999 圆角、`.20` 投影。主操作把 tint 提到 10% 并染橙（v0.7.5），跟次要
 /// 操作的无色 6% 拉开两档；文字保持墨色。
+///
+/// v0.7.6 补按压缩放：外层 [PressScale] 按下 90ms 收到 0.96，松开走同一根
+/// 弹簧回 1 —— 与学习卡上的选项一致。禁用态不缩。
 class _GlassButton extends StatelessWidget {
   const _GlassButton({
     required this.label,
@@ -328,19 +333,22 @@ class _GlassButton extends StatelessWidget {
 
     return SizedBox(
       width: double.infinity,
-      child: GlassSurface(
-        onTap: onTap,
-        radius: 999,
-        blur: 0,
-        tintColor: tintColor,
-        tintAlpha: tint,
-        minHeight: 56,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: Center(
-          child: Text(
-            label,
-            style: text.labelLarge?.copyWith(
-              color: enabled ? LiquidGlass.ink : LiquidGlass.textDisabled,
+      child: PressScale(
+        enabled: enabled,
+        child: GlassSurface(
+          onTap: onTap,
+          radius: 999,
+          blur: 0,
+          tintColor: tintColor,
+          tintAlpha: tint,
+          minHeight: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Center(
+            child: Text(
+              label,
+              style: text.labelLarge?.copyWith(
+                color: enabled ? LiquidGlass.ink : LiquidGlass.textDisabled,
+              ),
             ),
           ),
         ),

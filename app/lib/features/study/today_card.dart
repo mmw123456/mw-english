@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_defaults.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
+import '../../app/widgets/rolling_int.dart';
 import '../../data/dao/study_dao.dart';
 import 'progress_ring.dart';
 
@@ -37,7 +39,7 @@ class TodayCard extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
@@ -57,10 +59,19 @@ class TodayCard extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(loading ? '—' : '$done', style: text.displayLarge),
+                  // 数字从旧值滚到新值（v0.7.6），跟环用同一根弹簧。
+                  // 等宽数字在 RollingInt 内部套好，宽度不随数值跳。
+                  if (loading)
+                    Text('—', style: text.displayLarge)
+                  else
+                    RollingInt(
+                      key: const ValueKey('ring-count'),
+                      value: done,
+                      style: text.displayLarge,
+                    ),
                   Text(
                     '/ $target',
-                    style: text.labelMedium?.copyWith(
+                    style: AppTheme.numeric(text.labelMedium).copyWith(
                       color: AppColors.textTertiary,
                     ),
                   ),
@@ -97,7 +108,7 @@ class _Metric extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(value, style: text.titleLarge?.copyWith(fontSize: 20)),
+        Text(value, style: AppTheme.numeric(text.titleLarge?.copyWith(fontSize: 20))),
         const SizedBox(height: 2),
         Text(label, style: text.labelSmall),
       ],

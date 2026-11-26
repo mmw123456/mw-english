@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
@@ -341,7 +342,7 @@ class _WordsPageState extends State<WordsPage>
             ),
           ],
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         Row(
           children: [
             Text(
@@ -384,7 +385,7 @@ class _WordsPageState extends State<WordsPage>
               onToggleMask: () => _toggleReveal('w-${e.wordKey}'),
               onTap: () => _openDetail(e.wordKey, displayWord: e.word),
             ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
         ],
         if (_hitAdded.isNotEmpty) ...[
           _GroupLabel('自加词 · ${_hitAdded.length}'),
@@ -397,7 +398,7 @@ class _WordsPageState extends State<WordsPage>
               onTap: () => _openDetail(e.word, displayWord: e.word),
               onRemove: () => _removeAdded(e.word, e.word),
             ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
         ],
         if (_hitDict.isNotEmpty) ...[
           _GroupLabel('离线词典 · ${_hitDict.length}'),
@@ -556,7 +557,9 @@ class _WordRow extends StatelessWidget {
               width: 34,
               child: Text(
                 '${entry.no}',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: AppTheme.numeric(
+                  text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                ),
               ),
             ),
             Expanded(
@@ -877,7 +880,7 @@ class _LibCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
@@ -889,7 +892,7 @@ class _LibCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(value, style: text.headlineSmall),
+              Text(value, style: AppTheme.numeric(text.headlineSmall)),
               const SizedBox(width: 3),
               Text(unit, style: text.labelSmall),
             ],

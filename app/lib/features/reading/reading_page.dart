@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_theme.dart';
 
 /// 阅读页。
 ///
@@ -59,7 +60,7 @@ class _ReadingPageState extends State<ReadingPage>
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
                 border: Border.all(color: AppColors.divider, width: 0.5),
               ),
               child: Row(
