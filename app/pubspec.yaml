@@ -2,7 +2,7 @@ name: mw_english
 description: "MW English — 离线背单词 App"
 publish_to: 'none'
 
-version: 0.7.0+15
+version: 0.7.1+16
 
 environment:
   sdk: ^3.14.0
@@ -38,3 +38,8 @@ flutter:
     - assets/db/
     # 近义词数据：首次启动灌进 synonyms 表（814 词，其余 6 词无近义词）
     - assets/data/
+
+  # 真折射（v0.7.1）：玻璃边缘位移 + 中心放大 4.5% + 6% 色散。
+  # 加载失败时 GlassSurface 静默回落到 v0.7.0 的近似玻璃。
+  shaders:
+    - shaders/liquid_glass.frag

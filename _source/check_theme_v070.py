@@ -181,7 +181,10 @@ def page_checks():
     check("首页任务卡 / 数字卡是纸面卡，不上玻璃",
           "_TodayCard" in study and "AppColors.surface" in study and
           "GlassSurface" not in study.split("class _TodayCard")[1].split("class _LapseNotice")[0])
-    check("首页列表底部给悬浮 Tab 栏留位置", "fromLTRB(20, 8, 20, 96)" in study)
+    # v0.7.1 起底部留白统一走 ShellPadding（96 + 系统安全区），两种写法都算合格。
+    check("首页列表底部给悬浮 Tab 栏留位置",
+          "fromLTRB(20, 8, 20, 96)" in study or
+          "ShellPadding.scroll(context)" in study)
 
     # 词库
     search_block = words.split("class _SearchField")[1].split("/// 词表排序")[0]
@@ -234,7 +237,8 @@ def impact_checks():
 
     allowed_prefixes = (
         "app/lib/app/", "app/lib/features/", "app/test/",
-        "app/pubspec.yaml", "_source/", "项目日志.md",
+        "app/pubspec.yaml", "app/shaders/",  # v0.7.1 真折射 shader
+        "_source/", "项目日志.md",
     )
     outside = [p for p in changed if not p.startswith(allowed_prefixes)]
     check("改动面都在主题 / 页面 / 测试 / 文档里", outside == [], str(outside))
@@ -246,8 +250,16 @@ def impact_checks():
 def version_checks():
     print("[版本与产物]")
     pub = read(os.path.join(APP, "pubspec.yaml"))
-    check("版本号 0.7.0+15", "version: 0.7.0+15" in pub)
-    check("我的页版本号跟着走", "0.7.0 (2015)" in profile)
+    # 按踩坑 30：版本断言不钉死某一版，改成「≥ 0.7.0」+ 我的页与 pubspec 一致。
+    m = re.search(r"version: (\d+)\.(\d+)\.(\d+)\+", pub)
+    version = tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+    check("版本号 ≥ 0.7.0", version >= (0, 7, 0), str(version))
+
+    mine = re.search(r"value: '(\d+\.\d+\.\d+) \(\d+\)'", profile)
+    check("我的页版本号跟着走",
+          mine is not None and m is not None and
+          mine.group(1) == ".".join(m.groups()),
+          mine.group(1) if mine else "缺版本号")
 
 
 def main():

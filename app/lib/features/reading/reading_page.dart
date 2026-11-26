@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 
 /// 阅读页。
@@ -16,8 +17,8 @@ class ReadingPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('阅读')),
       body: Padding(
-        // 底部 96：Tab 栏浮在内容上。
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
+        // 底部 96 + 安全区：Tab 栏浮在内容上。
+        padding: ShellPadding.scroll(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

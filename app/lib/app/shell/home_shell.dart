@@ -13,7 +13,10 @@ import '../theme/liquid_glass.dart';
 ///
 /// v0.7.0：底部栏换成悬浮玻璃条。玻璃最该在的位置就是 Tab 栏 —— 它一直
 /// 压在页面内容上，背后有东西可弯。所以 `extendBody: true` 让内容从条子
-/// 底下穿过去（各页列表底部预留 96 的内边距，别被挡住）。
+/// 底下穿过去。
+///
+/// v0.7.1：底部留白不再写死 96，统一走 `ShellPadding.scroll`（96 + 系统
+/// 底部安全区）。v0.7.0 的 96 在全面屏上会让最后一行被条子压住。
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 

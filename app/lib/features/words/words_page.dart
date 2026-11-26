@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/detail_dao.dart';
@@ -270,8 +271,8 @@ class _WordsPageState extends State<WordsPage> {
     final addedOffset = addedFirst ? 0 : myWords.length;
 
     return ListView.builder(
-      // 底部 96：Tab 栏浮在内容上，最后一行别被挡住。
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
+      // 底部 96 + 安全区：Tab 栏浮在内容上，最后一行别被挡住。
+      padding: ShellPadding.scroll(context),
       itemCount: myWords.length + _addedWords.length + 1,
       itemBuilder: (context, i) {
         if (i == 0) return _header();
@@ -364,7 +365,7 @@ class _WordsPageState extends State<WordsPage> {
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
+      padding: ShellPadding.scroll(context),
       children: [
         if (_hitMy.isNotEmpty) ...[
           _GroupLabel('我的词表 · ${_hitMy.length}'),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_defaults.dart';
+import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 
 /// 我的：设置入口。
@@ -16,8 +17,8 @@ class ProfilePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
       body: ListView(
-        // 底部 96：Tab 栏浮在内容上，最后一行别被挡住。
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
+        // 底部 96 + 安全区：Tab 栏浮在内容上，最后一行别被挡住。
+        padding: ShellPadding.scroll(context),
         children: [
           Container(
             padding: const EdgeInsets.all(20),
@@ -66,7 +67,7 @@ class ProfilePage extends StatelessWidget {
           const _Tile(icon: Icons.file_upload_outlined, title: '导入进度', value: '未接'),
           const SizedBox(height: 24),
           const _GroupLabel('关于'),
-          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.7.0 (2015)'),
+          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.7.1 (2016)'),
           const _Tile(icon: Icons.cloud_off_outlined, title: '网络', value: '完全离线'),
           const SizedBox(height: 32),
           Center(

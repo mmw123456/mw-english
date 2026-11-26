@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_defaults.dart';
+import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/study_dao.dart';
@@ -87,8 +88,8 @@ class _StudyPageState extends State<StudyPage> {
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         child: ListView(
-          // 底部 96：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
+          // 底部 96 + 安全区：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
+          padding: ShellPadding.scroll(context),
           children: [
             _TodayCard(stats: _stats, loading: _loading),
             if (_stats.reduced) ...[

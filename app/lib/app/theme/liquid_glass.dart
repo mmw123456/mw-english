@@ -17,11 +17,14 @@ import 'package:material_ui/material_ui.dart';
 /// - v0.7.0 这套语言从「只给学习卡片页」提成全局：玻璃只用在控件层
 ///   （按钮、胶囊、Tab 栏、单词框），正文卡片仍是纸面色块。
 ///
-/// **诚实标注：这是近似效果，不是真折射。**
-/// 半透明 + 背景模糊 + 方向性高光 + 投影 + 少量磨砂，能让人看出「玻璃压在
-/// 彩色背景上」，但没有做折射最核心的两件事：边缘位移（背景在玻璃边缘被
-/// 推开、放大）和 6% 色散（边缘出现细微彩边）。这两样要 shader 才能做，
-/// 不在这版里，等这屏看过再说。
+/// **v0.7.1：真折射。**
+/// 玻璃边缘真的弯背后的东西 —— [GlassSurface] 用 FragmentProgram +
+/// `shaders/liquid_glass.frag` 做边缘位移与 6% 色散，中间整体放大 4.5%
+/// 但保持平（字不被折碎）。参数按 014 规则 01/02 落在 [GlassRefraction]。
+///
+/// **回落**：shader 加载失败、或无 Impeller（测试环境 / 旧后端）时，
+/// 静默回落到 v0.7.0 的近似玻璃（2% 白 tint + 1.5px 磨砂 + 投影），
+/// 不闪退、不白屏、不弹提示。
 class LiquidGlass {
   const LiquidGlass._();
 
@@ -50,7 +53,9 @@ class LiquidGlass {
   /// 点错态用的那支粉，同时也是背景氛围色之一。
   static const Color wrongPink = Color(0xFFFF2E7E);
 
-  /// 玻璃倒角 / 按钮 bevel。
+  /// 玻璃倒角（圆角半径）。注意不是折射 bevel 的厚度 —— 那个按层级取
+  /// [GlassRefraction.bevelList] / [GlassRefraction.bevelButton] /
+  /// [GlassRefraction.bevelSheet]。
   static const double bevel = 26;
 
   /// 玻璃白 tint：v0.6.9 起 2%（0–2%）。
@@ -115,6 +120,164 @@ class LiquidGlass {
 
   /// 按压时缩到的比例（规范 0.95–0.97）。
   static const double pressScale = 0.96;
+}
+
+/// 真折射参数与几何（v0.7.1，014 规则 01 / 02）。
+///
+/// **规则 01**：只在 bevel 一圈做位移，中间保持平（字可读）；中间整体放大
+/// 3–6%，这里取 4.5%；边缘色散约 6%，红 / 蓝各偏一半。
+///
+/// **规则 02**：bevel 厚度按层级 —— 列表行 12 / 按钮 26 / 浮层 44px。
+/// 调用点不用逐个传：按玻璃真实短边自动分档（≤40 列表行档、≥120 浮层档、
+/// 其余按钮档），再夹到短边的 35%，保证小胶囊也有中央平坦区。
+///
+/// 几何公式与 `shaders/liquid_glass.frag` 逐行对应；[sample] 是同一套公式
+/// 的 Dart 版，供测试验证「边缘才有位移、中心没有」。
+class GlassRefraction {
+  const GlassRefraction._();
+
+  /// 014 规则 02：三档 bevel 厚度（px）。
+  static const double bevelList = 12;
+  static const double bevelButton = 26;
+  static const double bevelSheet = 44;
+
+  /// 014 规则 01：中间整体放大 3–6%，取中值 4.5%。
+  static const double magnify = 1.045;
+
+  /// 014 规则 01：边缘色散 6%（红蓝之间）。
+  static const double dispersion = 0.06;
+
+  /// bevel 内最大采样位移，占 bevel 厚度的比例（与 shader 的 kEdgeBend 一致）。
+  static const double edgeBend = 0.62;
+
+  /// shader 资源路径，与 pubspec 的 `flutter.shaders` 声明一致。
+  static const String asset = 'shaders/liquid_glass.frag';
+
+  /// 只有 Impeller 后端支持 `ImageFilter.shader`；其他后端走近似玻璃。
+  static bool get supported => ui.ImageFilter.isShaderFilterSupported;
+
+  static ui.FragmentProgram? _program;
+  static Future<ui.FragmentProgram?>? _loading;
+  static bool _failed = false;
+
+  /// 测试注入：模拟 shader 加载失败。
+  @visibleForTesting
+  static Future<ui.FragmentProgram?> Function(String asset)? debugLoader;
+
+  /// 已加载的 program；null = 还没好或已失败。
+  static ui.FragmentProgram? get program => _program;
+
+  /// 加载一次并缓存。失败只记一个标记，不抛、不打日志 —— 静默回落。
+  static Future<ui.FragmentProgram?> ensureLoaded() {
+    if (_program != null) return Future<ui.FragmentProgram?>.value(_program);
+    if (_failed) return Future<ui.FragmentProgram?>.value(null);
+
+    final loader = debugLoader;
+    // 非 Impeller 后端不支持 ImageFilter.shader，不必尝试。
+    // 测试注入 loader 时例外，好覆盖「加载失败」这条分支。
+    if (loader == null && !supported) {
+      return Future<ui.FragmentProgram?>.value(null);
+    }
+
+    return _loading ??= (loader ?? ui.FragmentProgram.fromAsset)(asset)
+        .then<ui.FragmentProgram?>((p) => p)
+        .catchError((Object _) {
+      _failed = true;
+      return null;
+    });
+  }
+
+  @visibleForTesting
+  static void debugReset() {
+    _program = null;
+    _loading = null;
+    _failed = false;
+    debugLoader = null;
+  }
+
+  /// 014 规则 02：按玻璃真实短边选档，再夹到短边的 35%。
+  static double bevelFor(Size size) {
+    final short = math.min(size.width, size.height);
+    final tier = short <= 40
+        ? bevelList
+        : (short >= 120 ? bevelSheet : bevelButton);
+    return math.min(tier, short * 0.35);
+  }
+
+  /// 折射采样几何（与 shader 同一套公式）。
+  ///
+  /// [p] 是相对玻璃中心的像素坐标。返回的 [GlassRefractionSample.offset]
+  /// 是最终采样点相对原位置的位移：中心为 0；bevel 圈外只有放大项；
+  /// bevel 圈内多出一段朝内的边缘位移。
+  static GlassRefractionSample sample({
+    required Offset p,
+    required Size size,
+    required double radius,
+    required double bevel,
+  }) {
+    final half = Offset(size.width / 2, size.height / 2);
+    final r = math.min(radius, math.min(half.dx, half.dy));
+    final b = math.min(bevel, math.min(half.dx, half.dy) * 0.7);
+
+    final sd = _sdRoundRect(p, half, r);
+    final edge = (1 + sd / math.max(b, 0.001)).clamp(0.0, 1.0).toDouble();
+    final bendAmount = edge * edge;
+
+    final qx = p.dx.abs() - half.dx + r;
+    final qy = p.dy.abs() - half.dy + r;
+    var nx = (p.dx < 0 ? -1.0 : 1.0) * math.max(qx, 0.0);
+    var ny = (p.dy < 0 ? -1.0 : 1.0) * math.max(qy, 0.0);
+    final len = math.sqrt(nx * nx + ny * ny);
+    if (len > 0.0001) {
+      nx /= len;
+      ny /= len;
+    } else {
+      nx = 0;
+      ny = 0;
+    }
+
+    final bend = Offset(-nx, -ny) * (bendAmount * b * edgeBend);
+    final magnified = Offset(
+      p.dx / magnify - p.dx,
+      p.dy / magnify - p.dy,
+    );
+    return GlassRefractionSample(
+      edge: edge,
+      bend: bend,
+      magnified: magnified,
+    );
+  }
+
+  static double _sdRoundRect(Offset p, Offset half, double r) {
+    final qx = p.dx.abs() - half.dx + r;
+    final qy = p.dy.abs() - half.dy + r;
+    final outside = math.sqrt(
+      math.max(qx, 0.0) * math.max(qx, 0.0) +
+          math.max(qy, 0.0) * math.max(qy, 0.0),
+    );
+    return outside + math.min(math.max(qx, qy), 0.0) - r;
+  }
+}
+
+/// [GlassRefraction.sample] 的结果。
+class GlassRefractionSample {
+  const GlassRefractionSample({
+    required this.edge,
+    required this.bend,
+    required this.magnified,
+  });
+
+  /// 0 = bevel 内边界（含中心），1 = 最外一圈。
+  final double edge;
+
+  /// 边缘弯折位移（px，朝内）。
+  final Offset bend;
+
+  /// 放大造成的采样位移（px）：采样点比原位置更靠中心。
+  final Offset magnified;
+
+  /// 相对原位置的最终位移。
+  Offset get offset => magnified + bend;
 }
 
 /// 页面底的氛围层：纸底 + 五团彩色光，缓慢漂移。
@@ -301,9 +464,13 @@ class _Aura extends StatelessWidget {
 
 /// 一块玻璃。
 ///
-/// 结构：投影 → 圆角裁切 →（磨砂，> 0 才有）→ 2% 白 tint → 左上亮边 → 内容。
-/// 玻璃本身不上色；[tintColor] 只在点错态用（那支粉），其余走白。
-class GlassSurface extends StatelessWidget {
+/// 结构：投影 → 圆角裁切 →（真折射 / 磨砂，二选一）→ 2% 白 tint →
+/// 左上亮边 → 内容。玻璃本身不上色；[tintColor] 只在点错态用（那支粉）。
+///
+/// v0.7.1：折射真做在共用件里 —— 所有 [GlassSurface] 自动生效，页面不用
+/// 逐个接线。shader 没加载好、或后端不是 Impeller 时，静默回落到
+/// v0.7.0 的近似玻璃（磨砂 + tint + 投影），不闪退、不白屏。
+class GlassSurface extends StatefulWidget {
   const GlassSurface({
     required this.child,
     this.onTap,
@@ -316,6 +483,7 @@ class GlassSurface extends StatelessWidget {
     this.minHeight,
     this.overlay,
     this.shadow = LiquidGlass.shadow,
+    this.bevelDepth,
     super.key,
   });
 
@@ -333,7 +501,7 @@ class GlassSurface extends StatelessWidget {
   /// 高光强度倍率：1 = 常态，选中态用 1.6 让亮边更亮。
   final double highlight;
 
-  /// 磨砂（0–2）。传 0 不会开 BackdropFilter —— 小胶囊上 1px 模糊本来也
+  /// 磨砂（0–2）。传 0 时不开 BackdropFilter —— 小胶囊上 1px 模糊本来也
   /// 看不出来，省一层 saveLayer。
   final double blur;
 
@@ -345,17 +513,123 @@ class GlassSurface extends StatelessWidget {
   /// 选中态传 [LiquidGlass.shadowSelected] 让投影加深。
   final List<BoxShadow> shadow;
 
+  /// 折射 bevel 厚度（px）。null = 按真实尺寸自动分档
+  /// （[GlassRefraction.bevelFor]）。单块玻璃想强制某一档时才传。
+  final double? bevelDepth;
+
+  @override
+  State<GlassSurface> createState() => _GlassSurfaceState();
+}
+
+class _GlassSurfaceState extends State<GlassSurface> {
+  ui.FragmentShader? _shader;
+  Size? _shaderSize;
+  double? _shaderBevel;
+  double? _shaderRadius;
+  bool _loadStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _startLoad();
+  }
+
+  void _startLoad() {
+    if (_loadStarted) return;
+    _loadStarted = true;
+    if (!GlassRefraction.supported && GlassRefraction.debugLoader == null) {
+      return;
+    }
+    GlassRefraction.ensureLoaded().then((program) {
+      if (!mounted || program == null) return;
+      // 首次布局已经过了，尺寸在 postFrame 里才读得到。
+      _scheduleSync();
+    });
+  }
+
+  void _scheduleSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncShader());
+  }
+
+  /// 读真实尺寸并（重新）建 shader。像素单位全靠这个尺寸。
+  void _syncShader() {
+    if (!mounted) return;
+    final program = GlassRefraction.program;
+    final size = context.size;
+    if (program == null || size == null) return;
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final bevel = widget.bevelDepth ?? GlassRefraction.bevelFor(size);
+    final radius = math.min(
+      widget.radius,
+      math.min(size.width, size.height) / 2,
+    );
+    if (_shader != null &&
+        size == _shaderSize &&
+        bevel == _shaderBevel &&
+        radius == _shaderRadius) {
+      return;
+    }
+
+    // uniform 顺序见 shaders/liquid_glass.frag：0/1 是引擎写入的 uSize，
+    // 之后依次是 radius / bevel / magnify / dispersion。
+    final shader = program.fragmentShader()
+      ..setFloat(2, radius)
+      ..setFloat(3, bevel)
+      ..setFloat(4, GlassRefraction.magnify)
+      ..setFloat(5, GlassRefraction.dispersion);
+
+    _shader?.dispose();
+    _shader = shader;
+    _shaderSize = size;
+    _shaderBevel = bevel;
+    _shaderRadius = radius;
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  /// 真折射滤镜。不可用、没准备好或构造失败 → null，回落近似玻璃。
+  ui.ImageFilter? _refractionFilter() {
+    final shader = _shader;
+    if (shader == null) return null;
+    try {
+      final bent = ui.ImageFilter.shader(
+        shader,
+        filterQuality: ui.FilterQuality.low,
+      );
+      if (widget.blur <= 0.05) return bent;
+      // 先磨砂（inner）再折射（outer）：折射采样的是已经柔化的背景。
+      return ui.ImageFilter.compose(
+        outer: bent,
+        inner: ui.ImageFilter.blur(
+          sigmaX: widget.blur,
+          sigmaY: widget.blur,
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final base = tintColor ?? Colors.white;
+    // 加载完成后每帧比较一次尺寸；尺寸不变不会 setState。
+    if (_loadStarted && GlassRefraction.program != null) _scheduleSync();
+
+    final base = widget.tintColor ?? Colors.white;
     // 高光方向固定左上 -37°：从左上方射进来的光，右下角必须收干净，
     // 否则四条边一样亮，就是旧式毛玻璃的白描边。
     final fill = LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: <Color>[
-        base.withValues(alpha: tintAlpha * 1.15),
-        base.withValues(alpha: tintAlpha * 0.7),
+        base.withValues(alpha: widget.tintAlpha * 1.15),
+        base.withValues(alpha: widget.tintAlpha * 0.7),
       ],
     );
 
@@ -365,25 +639,25 @@ class GlassSurface extends StatelessWidget {
       // 最后才是可点的内容。宽度由外面传进来的约束决定 —— 全宽按钮
       // 给紧约束就是全宽，Row 里的胶囊给松约束就收缩到文字宽。
       child: CustomPaint(
-        painter: _BevelPainter(radius: radius, strength: highlight),
+        painter: _BevelPainter(radius: widget.radius, strength: widget.highlight),
         child: Stack(
           children: [
-            if (overlay != null)
+            if (widget.overlay != null)
               Positioned.fill(
-                child: IgnorePointer(child: overlay!),
+                child: IgnorePointer(child: widget.overlay!),
               ),
             Material(
               color: Colors.transparent,
               child: InkWell(
-                onTap: onTap,
+                onTap: widget.onTap,
                 splashColor: Colors.white.withValues(alpha: 0.08),
                 highlightColor: Colors.white.withValues(alpha: 0.04),
                 child: Container(
-                  constraints: minHeight == null
+                  constraints: widget.minHeight == null
                       ? null
-                      : BoxConstraints(minHeight: minHeight!),
-                  padding: padding,
-                  child: child,
+                      : BoxConstraints(minHeight: widget.minHeight!),
+                  padding: widget.padding,
+                  child: widget.child,
                 ),
               ),
             ),
@@ -392,11 +666,18 @@ class GlassSurface extends StatelessWidget {
       ),
     );
 
-    // 磨砂为 0 就别开 BackdropFilter：没有模糊需求时它只是一次
-    // saveLayer，一屏十块玻璃白付十次代价。
-    if (blur > 0.05) {
+    // 真折射优先。shader 的输入是「玻璃背后那一块」，边缘位移 + 色散
+    // 都发生在 GPU 上；磨砂作为 inner 先做，折射采样的是柔化后的背景。
+    final refraction = _refractionFilter();
+    if (refraction != null) {
+      glass = BackdropFilter(filter: refraction, child: glass);
+    } else if (widget.blur > 0.05) {
+      // 回落路径与 v0.7.0 完全一致：磨砂不开就是一次 saveLayer 都不付。
       glass = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        filter: ui.ImageFilter.blur(
+          sigmaX: widget.blur,
+          sigmaY: widget.blur,
+        ),
         child: glass,
       );
     }
@@ -408,9 +689,12 @@ class GlassSurface extends StatelessWidget {
     // （实测纸 243 → 195）。所以自己画：先把画布裁成「外框减去圆角矩形」，
     // 再画带 maskFilter 的模糊圆角矩形 —— 内部一个像素都不碰。
     return CustomPaint(
-      painter: _GlassShadowPainter(radius: radius, shadows: shadow),
+      painter: _GlassShadowPainter(
+        radius: widget.radius,
+        shadows: widget.shadow,
+      ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(widget.radius),
         child: glass,
       ),
     );
