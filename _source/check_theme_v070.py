@@ -255,7 +255,9 @@ def version_checks():
     version = tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
     check("版本号 ≥ 0.7.0", version >= (0, 7, 0), str(version))
 
-    mine = re.search(r"value: '(\d+\.\d+\.\d+) \(\d+\)'", profile)
+    # v0.7.2 起版本号挪进 versionLabel() 的 base 常量，不再是 _Tile 的
+    # value 字面量；只要页面上有「x.y.z (NNNN)」这个字面量就算跟着走。
+    mine = re.search(r"'(\d+\.\d+\.\d+) \((\d+)\)'", profile)
     check("我的页版本号跟着走",
           mine is not None and m is not None and
           mine.group(1) == ".".join(m.groups()),

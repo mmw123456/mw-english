@@ -2,7 +2,7 @@ name: mw_english
 description: "MW English — 离线背单词 App"
 publish_to: 'none'
 
-version: 0.7.1+16
+version: 0.7.2+17
 
 environment:
   sdk: ^3.14.0

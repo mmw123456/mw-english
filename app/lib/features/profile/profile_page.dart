@@ -3,12 +3,50 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_defaults.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/liquid_glass.dart';
+
+/// 版本行文案（v0.7.2）。
+///
+/// [shaderOn] 为 null 表示还在探测 —— 这时只显示版本号，不猜一个状态
+/// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
+@visibleForTesting
+String versionLabel(bool? shaderOn) {
+  const base = '0.7.2 (2017)';
+  if (shaderOn == null) return base;
+  return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
+}
 
 /// 我的：设置入口。
 ///
 /// 阶段 2 只列条目，点击统一提示未接。等 P0 有了真实数据再逐项实现。
-class ProfilePage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  /// null = 探测中；true = 真折射开；false = 回落近似玻璃。
+  bool? _shaderOn;
+
+  @override
+  void initState() {
+    super.initState();
+    _probeShader();
+  }
+
+  /// 和 [GlassSurface] 读同一份状态：后端支不支持 `ImageFilter.shader`
+  /// （Impeller）+ shader program 有没有加载成功。`ensureLoaded` 带缓存，
+  /// 不会重复加载；这里只是把结果显示出来，不改任何玻璃行为。
+  Future<void> _probeShader() async {
+    var on = false;
+    if (GlassRefraction.supported) {
+      on = await GlassRefraction.ensureLoaded() != null;
+    }
+    if (!mounted) return;
+    setState(() => _shaderOn = on);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +105,11 @@ class ProfilePage extends StatelessWidget {
           const _Tile(icon: Icons.file_upload_outlined, title: '导入进度', value: '未接'),
           const SizedBox(height: 24),
           const _GroupLabel('关于'),
-          const _Tile(icon: Icons.article_outlined, title: '版本', value: '0.7.1 (2016)'),
+          _Tile(
+            icon: Icons.article_outlined,
+            title: '版本',
+            value: versionLabel(_shaderOn),
+          ),
           const _Tile(icon: Icons.cloud_off_outlined, title: '网络', value: '完全离线'),
           const SizedBox(height: 32),
           Center(

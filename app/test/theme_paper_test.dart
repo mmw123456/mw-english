@@ -122,15 +122,25 @@ void main() {
     }
 
     // 选中 = 纯墨，未选中 = 墨 70%（都用墨系，不引第二个颜色）。
-    final selected = tester.widget<Text>(
-      find.descendant(of: barFinder.first, matching: find.text('学习')),
-    );
-    final unselected = tester.widget<Text>(
-      find.descendant(of: barFinder.first, matching: find.text('词库')),
-    );
-    expect(selected.style?.color, LiquidGlass.ink);
-    expect(unselected.style?.color, LiquidGlass.textSecondary);
-    expect(selected.style?.fontWeight, FontWeight.w700);
+    //
+    // v0.7.2：文字改用 AnimatedDefaultTextStyle 做隐式过渡，颜色落在
+    // 那一层（Text 自己不再带 style），所以从祖先上读。
+    TextStyle labelStyle(String label) {
+      final box = tester.widget<AnimatedDefaultTextStyle>(
+        find
+            .ancestor(
+              of: find.descendant(
+                  of: barFinder.first, matching: find.text(label)),
+              matching: find.byType(AnimatedDefaultTextStyle),
+            )
+            .first,
+      );
+      return box.style;
+    }
+
+    expect(labelStyle('学习').color, LiquidGlass.ink);
+    expect(labelStyle('词库').color, LiquidGlass.textSecondary);
+    expect(labelStyle('学习').fontWeight, FontWeight.w700);
   });
 
   test('M3 预览主题与它的专属测试已删除', () {

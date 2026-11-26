@@ -21,6 +21,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 LIB = os.path.join(APP, "lib")
 BASE = "2de0086"  # v0.7.0 提交
+# v0.7.1 的收尾提交。这个脚本是 v0.7.1 的验收存档，所以影响面比对的是
+# 「v0.7.1 发布时到底是什么」，不是当前工作区 —— 否则后面每出一版都会红。
+REF = "960d547"
 
 passed = 0
 failed = 0
@@ -50,7 +53,7 @@ def git(*args):
 
 def diff_lines(path):
     """返回 (删除行, 新增行)，去掉 diff 头与空行。"""
-    out = git("diff", "-U0", BASE, "--", path)
+    out = git("diff", "-U0", BASE, REF, "--", path)
     minus, plus = [], []
     for line in out.splitlines():
         if line.startswith(("---", "+++", "@@")):
@@ -121,12 +124,12 @@ check("页面里不再写死底部 96",
 
 print("== 5. 影响面 ==")
 
-check("数据层零改动", git("diff", "--name-only", BASE, "--", "app/lib/data").strip() == "")
+check("数据层零改动", git("diff", "--name-only", BASE, REF, "--", "app/lib/data").strip() == "")
 for frozen in ("app/lib/main.dart", "app/lib/app/app.dart",
                "app/lib/app/theme/app_theme.dart", "app/lib/app/theme/app_colors.dart",
                "app/lib/features/study/study_session_page.dart",
                "app/lib/features/words/word_detail_page.dart", "app/android"):
-    check(f"{frozen} 零改动", git("diff", "--name-only", BASE, "--", frozen).strip() == "")
+    check(f"{frozen} 零改动", git("diff", "--name-only", BASE, REF, "--", frozen).strip() == "")
 
 # 四个 Tab 页只允许：import 统一口径 / padding 替换 / 注释 / 版本号
 page_allow = [
@@ -158,21 +161,20 @@ bad = [l for l in minus + plus
        if l not in allowed and not l.startswith("#")]
 check("pubspec 只改版本 + shader 声明", not bad, str(bad[:3]))
 
-untracked = set(git("ls-files", "--others", "--exclude-standard", "--", "app").splitlines())
-expect_new = {
-    "app/lib/app/shell/shell_padding.dart",
-    "app/shaders/liquid_glass.frag",
-    "app/test/glass_refraction_test.dart",
-}
-# 提交后这些文件不再是 untracked，空集也算过；只拒绝白名单以外的新文件。
-bad_new = untracked - expect_new
-check("没有白名单外的新文件", not bad_new, str(sorted(bad_new)))
+for new_file in ("app/lib/app/shell/shell_padding.dart",
+                 "app/shaders/liquid_glass.frag",
+                 "app/test/glass_refraction_test.dart"):
+    exists = subprocess.run(
+        ["git", "cat-file", "-e", f"{REF}:{new_file}"], cwd=ROOT,
+    ).returncode == 0
+    check(f"v0.7.1 新增文件已入库：{new_file}", exists)
 
 print("== 6. 版本与测试 ==")
 
-check("pubspec 版本 0.7.1+16", "version: 0.7.1+16" in read(APP, "pubspec.yaml"))
-profile = read(LIB, "features", "profile", "profile_page.dart")
-check("我的页版本号 0.7.1 (2016)", "'0.7.1 (2016)'" in profile)
+pub_at_ref = git("show", f"{REF}:app/pubspec.yaml")
+check("v0.7.1 的 pubspec 版本 0.7.1+16", "version: 0.7.1+16" in pub_at_ref)
+profile_at_ref = git("show", f"{REF}:app/lib/features/profile/profile_page.dart")
+check("v0.7.1 的我的页版本号 0.7.1 (2016)", "'0.7.1 (2016)'" in profile_at_ref)
 
 test = read(APP, "test", "glass_refraction_test.dart")
 for needle, label in (

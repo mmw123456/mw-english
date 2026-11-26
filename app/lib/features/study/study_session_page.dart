@@ -34,23 +34,37 @@ import '../words/word_detail_page.dart';
 ///
 /// 动效（v0.6.6）：全部走弹簧 [LiquidGlass.spring]，只改变换与透明度。
 class StudySessionPage extends StatelessWidget {
-  const StudySessionPage({this.onlyReview = false, super.key});
+  const StudySessionPage({
+    this.onlyReview = false,
+    this.debugSessionBuilder,
+    super.key,
+  });
 
   /// 只复习，不上新词。
   final bool onlyReview;
+
+  /// 测试注入：绕开数据库直接给一份会话，用来断言「换卡首帧」这类
+  /// 和时间点相关的行为。生产环境永远是 null。
+  @visibleForTesting
+  final StudySession Function()? debugSessionBuilder;
 
   @override
   Widget build(BuildContext context) {
     // 主题已提到全局（v0.7.0），这一页不再局部覆盖。
-    return _StudySessionView(onlyReview: onlyReview);
+    return _StudySessionView(
+      onlyReview: onlyReview,
+      debugSessionBuilder: debugSessionBuilder,
+    );
   }
 }
 
 class _StudySessionView extends StatefulWidget {
-  const _StudySessionView({this.onlyReview = false});
+  const _StudySessionView({this.onlyReview = false, this.debugSessionBuilder});
 
   /// 只复习，不上新词。
   final bool onlyReview;
+
+  final StudySession Function()? debugSessionBuilder;
 
   @override
   State<_StudySessionView> createState() => _StudySessionPageState();
@@ -72,6 +86,15 @@ class _StudySessionPageState extends State<_StudySessionView> {
   CardProgress _progress = CardProgress();
   bool _busy = false;
   Timer? _advanceTimer;
+
+  /// 入场 stagger 只在这屏第一次出现时播一次。
+  ///
+  /// v0.7.2：以前每换一张卡，[ValueKey] 变了 → [_SpringIn] 重建 → 从
+  /// opacity 0 重新入场。实测换卡后 0–60ms 四个选项全透明、最后一条要到
+  /// 500ms 才满不透明，就是用户看到的「下一张卡选项空白闪一下」。
+  /// 选项数据本身在会话装配时就算好了（[StudyDao.buildSession] 一次算完
+  /// 整条队列），所以这里只需要不重播动画。
+  bool _entrance = true;
 
   /// 已经自动读过词的队列下标。一张卡只自动读一次 —— 从详情页回来、
   /// 页面重建、旋转屏幕都不重读；手动点「发音」不受这个集合限制。
@@ -98,7 +121,10 @@ class _StudySessionPageState extends State<_StudySessionView> {
 
   Future<void> _load() async {
     try {
-      final session = await _dao.buildSession(onlyReview: widget.onlyReview);
+      final injected = widget.debugSessionBuilder;
+      final session = injected != null
+          ? injected()
+          : await _dao.buildSession(onlyReview: widget.onlyReview);
       if (!mounted) return;
       setState(() {
         _session = session;
@@ -248,6 +274,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
       _index++;
       _progress = CardProgress();
       _busy = false;
+      // 换卡不重播入场：下一张的首帧必须四个选项都在、都不透明。
+      _entrance = false;
     });
     _autoSpeak();
   }
@@ -435,6 +463,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
         // 「不认识」最后。每个都是独立弹簧，不是一条线性时间轴。
         _SpringIn(
           key: ValueKey('word-${card.wordKey}'),
+          animate: _entrance,
           child: StudyWordCard(
             card: card,
             onSpeak: () => _speak(card.word),
@@ -456,6 +485,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
             const SizedBox(height: 20),
             _SpringIn(
               key: ValueKey('unknown-${card.wordKey}'),
+              animate: _entrance,
               delayMs: 190,
               child: SizedBox(
                 width: double.infinity,
@@ -517,6 +547,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
     final state = _progress.stateOf(i);
     return _SpringIn(
       key: ValueKey('opt-${card.wordKey}-$i'),
+      animate: _entrance,
       delayMs: 50 + i * 35,
       child: _GlassOption(
         index: i,
@@ -825,11 +856,21 @@ class StudyTagPill extends StatelessWidget {
 ///
 /// 不用 CurvedAnimation：规范要求全部走弹簧，所以直接喂
 /// [SpringSimulation]（stiffness 300 / damping 24 / mass 0.8）。
+///
+/// [animate] 为 false 时完全不介入：直接把 child 原样返回（不是
+/// opacity 1 的 Opacity），首帧就是最终位置、最终不透明度。换卡走这条，
+/// 只有进会话的第一张卡才播入场。
 class _SpringIn extends StatefulWidget {
-  const _SpringIn({required this.child, this.delayMs = 0, super.key});
+  const _SpringIn({
+    required this.child,
+    this.delayMs = 0,
+    this.animate = true,
+    super.key,
+  });
 
   final Widget child;
   final int delayMs;
+  final bool animate;
 
   @override
   State<_SpringIn> createState() => _SpringInState();
@@ -843,10 +884,25 @@ class _SpringInState extends State<_SpringIn>
   @override
   void initState() {
     super.initState();
+    if (!widget.animate) {
+      _c.value = 1;
+      return;
+    }
     if (widget.delayMs <= 0) {
       _start();
     } else {
       _delay = Timer(Duration(milliseconds: widget.delayMs), _start);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpringIn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 会话中途关掉入场（第一次换卡）：直接跳到终态，别留半截动画。
+    if (!widget.animate && _c.value != 1) {
+      _delay?.cancel();
+      _delay = null;
+      _c.value = 1;
     }
   }
 
@@ -864,6 +920,7 @@ class _SpringInState extends State<_SpringIn>
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.animate) return widget.child;
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,

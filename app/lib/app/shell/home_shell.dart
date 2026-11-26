@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/profile/profile_page.dart';
@@ -5,6 +8,10 @@ import '../../features/reading/reading_page.dart';
 import '../../features/study/study_page.dart';
 import '../../features/words/words_page.dart';
 import '../theme/liquid_glass.dart';
+
+/// 选中态过渡时长（v0.7.2）：tint、图标、文字统一 170ms，落在 150–200
+/// 的范围内。三处共用一个常量，别让它们各走各的。
+const Duration _kTabTransition = Duration(milliseconds: 170);
 
 /// 四个 Tab 的容器。
 ///
@@ -34,6 +41,19 @@ class _HomeShellState extends State<HomeShell> {
     _TabSpec('我的', Icons.person_outline, Icons.person),
   ];
 
+  /// 切 Tab（v0.7.2）。
+  ///
+  /// - 点当前页：不震、不 setState —— 什么都没发生，不该有反馈。
+  /// - 真切页：lightImpact，和答对同款力度。每次点都震，不节流、不吞，
+  ///   连点四个不同页就是四次。
+  /// - 失败静默：没有触觉马达的设备由系统忽略，Future 上的错误也吞掉，
+  ///   绝不能因为震不动就抛到框架里。
+  void _select(int i) {
+    if (i == _index) return;
+    unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
+    setState(() => _index = i);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -50,7 +70,7 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: _BottomBar(
         index: _index,
         tabs: _tabs,
-        onTap: (i) => setState(() => _index = i),
+        onTap: _select,
       ),
     );
   }
@@ -95,6 +115,7 @@ class _BottomBar extends StatelessWidget {
               for (var i = 0; i < tabs.length; i++)
                 Expanded(
                   child: _BottomBarItem(
+                    key: ValueKey('tab-$i'),
                     spec: tabs[i],
                     selected: i == index,
                     onTap: () => onTap(i),
@@ -113,6 +134,7 @@ class _BottomBarItem extends StatelessWidget {
     required this.spec,
     required this.selected,
     required this.onTap,
+    super.key,
   });
 
   final _TabSpec spec;
@@ -136,7 +158,7 @@ class _BottomBarItem extends StatelessWidget {
         splashColor: Colors.transparent,
         highlightColor: Colors.transparent,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: _kTabTransition,
           decoration: BoxDecoration(
             color: selected
                 ? Colors.white.withValues(alpha: LiquidGlass.tintSelected)
@@ -146,8 +168,10 @@ class _BottomBarItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              // 图标两态是两个字形，用 AnimatedSwitcher 交叉淡入（默认
+              // FadeTransition），旧图标淡出的同时新图标淡入。
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 160),
+                duration: _kTabTransition,
                 child: Icon(
                   selected ? spec.activeIcon : spec.icon,
                   key: ValueKey(selected),
@@ -156,14 +180,18 @@ class _BottomBarItem extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 3),
-              Text(
-                spec.label,
+              // 文字以前是瞬切（颜色、字重都直接换）。走
+              // AnimatedDefaultTextStyle：颜色跟着补间，字重不可补间但
+              // 和颜色一起在同一时长里完成，看起来是渐变不是跳变。
+              AnimatedDefaultTextStyle(
+                duration: _kTabTransition,
                 style: TextStyle(
                   fontSize: 10.5,
                   height: 1,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
                   color: color,
                 ),
+                child: Text(spec.label),
               ),
             ],
           ),
