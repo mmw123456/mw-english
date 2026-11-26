@@ -57,8 +57,9 @@ def theme_checks():
     check("弹簧 damping 24", re.search(r"damping:\s*24", src) is not None)
     check("按压 0.96", re.search(r"pressScale\s*=\s*0\.96", src) is not None)
     check("单词 36pt", re.search(r"displaySmall: TextStyle\([^)]*fontSize: 36", src, re.S) is not None)
-    check("玻璃仍只有 tint 5% / 26 / 投影",
-          "tint = 0.05" in src and "bevel = 26" in src and "blurRadius: 32" in src)
+    check("玻璃仍只有 tint ≤2% / 26 / 投影",
+          re.search(r"tint\s*=\s*0\.0[0-2]", src) is not None and
+          "bevel = 26" in src and "blurRadius: 32" in src)
     check("玻璃有 overlay 层（触点高光用）", "this.overlay" in src)
 
 

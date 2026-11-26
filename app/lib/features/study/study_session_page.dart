@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart' show SpringSimulation;
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/liquid_glass_preview_theme.dart';
@@ -27,7 +27,10 @@ import '../words/word_detail_page.dart';
 ///
 /// 主题（v0.6.4 起）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
 /// 液态玻璃。v0.6.6 起单词框也换成玻璃（中间平坦、只弯边缘），行为不变。
-/// v0.6.8 起底色换成纸 #F3F2EE，字色跟着底走（墨 / #6B6E78）。
+/// v0.6.8 起底色换成纸 #F3F2EE，字色跟着底走。
+///
+/// 顶栏（v0.6.9）：撤掉 AppBar，换成一根悬浮玻璃胶囊 —— X、进度数字、
+/// 书本图标都在里面，下面一根 2px 进度线；状态与箱数各一颗小标签胶囊。
 ///
 /// 动效（v0.6.6）：全部走弹簧 [LiquidGlass.spring]，只改变换与透明度。
 class StudySessionPage extends StatelessWidget {
@@ -286,46 +289,54 @@ class _StudySessionPageState extends State<_StudySessionView> {
 
   @override
   Widget build(BuildContext context) {
-    // 纸底是浅色，进度条轨道也从主题取，别再手写深色值。
-    final track = Theme.of(context).progressIndicatorTheme.linearTrackColor;
+    final total = _queue.length;
+    final value = total == 0 ? 0.0 : (_index / total).clamp(0.0, 1.0);
 
-    return Scaffold(
-      backgroundColor: LiquidGlass.paper,
-      appBar: AppBar(
-        leading: IconButton(
-          onPressed: _close,
-          icon: const Icon(Icons.close_rounded),
-        ),
-        title: Text(_title()),
-        actions: [
-          // 答完之后这张卡马上就要走了，别再让人从这里进详情页，
-          // 否则会和 500ms 后自动跳转的详情页叠在一起。
-          if (_card != null && !_progress.resolved)
-            IconButton(
-              tooltip: '词条详情',
-              onPressed: () => _openDetail(_card!.wordKey),
-              icon: const Icon(Icons.menu_book_outlined),
-            ),
-        ],
-        bottom: _loading || _session == null
-            ? null
-            : PreferredSize(
-                preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(
-                  value: _queue.isEmpty
-                      ? 0
-                      : (_index / _queue.length).clamp(0.0, 1.0),
-                  backgroundColor: track,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 纸底是浅色，状态栏图标必须是深色。以前靠 AppBar 自动设，
+      // v0.6.9 撤掉 AppBar 换成悬浮胶囊，就得自己声明。
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: LiquidGlass.paper,
+        // 氛围层必须在内容下面、且铺满整屏：玻璃要有东西可弯，
+        // 弯的是这层彩色光，不是纯纸底。
+        body: Stack(
+          children: [
+            const Positioned.fill(child: LiquidGlassBackdrop()),
+            Positioned.fill(
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    // 顶栏是一条浮在纸上的玻璃胶囊：X、进度、书本图标在同一条里，
+                    // 不再让字和图标裸摆在纸上。
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                      child: StudyTopCapsule(
+                        label: _title(),
+                        onClose: _close,
+                        // 答完之后这张卡马上就要走了，别再让人从这里进详情页，
+                        // 否则会和 500ms 后自动跳转的详情页叠在一起。
+                        onDetail: _card != null && !_progress.resolved
+                            ? () => _openDetail(_card!.wordKey)
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    // 胶囊下面一根 2px 细线，按当前进度填充。
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: StudyProgressLine(value: value),
+                    ),
+                    // 顶部留白：胶囊条和题目之间要呼吸，不要把标签顶着进度线。
+                    const SizedBox(height: 26),
+                    Expanded(child: _body()),
+                  ],
                 ),
               ),
-      ),
-      // 氛围层必须在内容下面、且铺满整屏：玻璃要有东西可弯，
-      // 弯的是这层彩色光，不是纯纸底。
-      body: Stack(
-        children: [
-          const Positioned.fill(child: LiquidGlassBackdrop()),
-          Positioned.fill(child: _body()),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -365,7 +376,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
     if (card == null) return _summary();
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+      // 顶部留 8：标签胶囊的投影要落在滚动区里面，否则上边缘会被裁出一条直边。
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
       child: _cardBody(card),
     );
   }
@@ -411,19 +423,16 @@ class _StudySessionPageState extends State<_StudySessionView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 状态与箱数各一颗小胶囊，左右对齐；字号层级靠尺寸拉开（13 / 11），
+        // 不靠颜色，玻璃语言里没有第二种色。
         Row(
           children: [
-            _badge(card),
+            StudyTagPill(label: _badgeLabel(card), emphasized: true),
             const Spacer(),
-            if (card.box > 0)
-              Text(
-                '箱 ${card.box}',
-                style: text.labelMedium
-                    ?.copyWith(color: LiquidGlass.textTertiary),
-              ),
+            if (card.box > 0) StudyTagPill(label: '箱 ${card.box}'),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 18),
         // 入场 stagger：单词 0ms，四个选项依次 50/85/120/155ms，
         // 「不认识」最后。每个都是独立弹簧，不是一条线性时间轴。
         _SpringIn(
@@ -498,17 +507,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
     );
   }
 
-  Widget _badge(StudyCard card) {
-    final label = card.isNew ? '新词' : (card.isRetest ? '今日重测' : '复习');
-    return Text(
-      label,
-      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            // 状态提示不上色：玻璃风格的强调靠亮度，不靠色相。
-            color: card.isNew
-                ? LiquidGlass.textPrimary
-                : LiquidGlass.textSecondary,
-          ),
-    );
+  String _badgeLabel(StudyCard card) {
+    return card.isNew ? '新词' : (card.isRetest ? '今日重测' : '复习');
   }
 
   /// 选项：玻璃 + 弹簧按压 + 触点高光 + 答错抖动 + 答对对勾。
@@ -621,7 +621,6 @@ class StudyWordCard extends StatelessWidget {
           width: double.infinity,
           child: GlassSurface(
             radius: LiquidGlass.bevel,
-            blur: 6,
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -641,7 +640,6 @@ class StudyWordCard extends StatelessWidget {
         GlassSurface(
           onTap: onSpeak,
           radius: LiquidGlass.bevel,
-          blur: 4,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -656,6 +654,171 @@ class StudyWordCard extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 顶部悬浮玻璃胶囊条（v0.6.9）。
+///
+/// X、进度数字、书本图标都在同一条胶囊里，胶囊浮在纸面上（投影用常态
+/// `.20`），不再让字和图标裸摆在纸上。
+///
+/// 小胶囊不上磨砂：1px 模糊在这个尺寸上看不出来，省一层 BackdropFilter。
+/// 数字用小字（13 / 700），不跟下面的单词抢视线。
+class StudyTopCapsule extends StatelessWidget {
+  const StudyTopCapsule({
+    required this.label,
+    required this.onClose,
+    this.onDetail,
+    super.key,
+  });
+
+  /// 进度数字，如 `1 / 28`；空态 / 完成时是文字。
+  final String label;
+  final VoidCallback onClose;
+
+  /// 没有可跳的词条时传 null：那颗图标不显示，位置留白保持对称。
+  final VoidCallback? onDetail;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: LiquidGlass.ink,
+        );
+
+    return GlassSurface(
+      // 999 = 完整胶囊：高度多少，半圆就是多少。
+      radius: 999,
+      blur: 0,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Row(
+        children: [
+          _CapsuleButton(
+            icon: Icons.close_rounded,
+            tooltip: '退出学习',
+            onTap: onClose,
+          ),
+          Expanded(
+            child: Center(child: Text(label, style: style)),
+          ),
+          if (onDetail != null)
+            _CapsuleButton(
+              icon: Icons.menu_book_outlined,
+              tooltip: '词条详情',
+              onTap: onDetail!,
+            )
+          else
+            const SizedBox(width: 40),
+        ],
+      ),
+    );
+  }
+}
+
+class _CapsuleButton extends StatelessWidget {
+  const _CapsuleButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onTap,
+      tooltip: tooltip,
+      icon: Icon(icon, size: 20),
+      color: LiquidGlass.ink,
+      padding: EdgeInsets.zero,
+      // 定 40：默认 48 的点击区会把胶囊撑高，40 已经够手指点。
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+    );
+  }
+}
+
+/// 胶囊下面那根 2px 细进度线（v0.6.9）。
+///
+/// 轨道色仍从主题取（墨 12%），填充用墨；两端半圆，才有「细线」而不是
+/// 「细条」的感觉。
+class StudyProgressLine extends StatelessWidget {
+  const StudyProgressLine({required this.value, this.thickness = 2, super.key});
+
+  /// 0–1。
+  final double value;
+  final double thickness;
+
+  @override
+  Widget build(BuildContext context) {
+    final track = Theme.of(context).progressIndicatorTheme.linearTrackColor ??
+        const Color(0x1F0B0C10);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(thickness / 2),
+      child: SizedBox(
+        height: thickness,
+        child: Stack(
+          children: [
+            Positioned.fill(child: ColoredBox(color: track)),
+            Positioned.fill(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: value.clamp(0.0, 1.0),
+                  heightFactor: 1,
+                  child: const ColoredBox(color: LiquidGlass.ink),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 小标签胶囊（v0.6.9）：状态（新词 / 今日重测 / 复习）与箱数各一颗。
+///
+/// 字号层级拉开：状态 13 / 700，箱数 11 / 600 且用次要字色 —— 同级同色
+/// 就变成一排散字，看不出主次。
+class StudyTagPill extends StatelessWidget {
+  const StudyTagPill({
+    required this.label,
+    this.emphasized = false,
+    super.key,
+  });
+
+  final String label;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final style = emphasized
+        ? text.labelMedium?.copyWith(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: LiquidGlass.ink,
+          )
+        : text.labelSmall?.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: LiquidGlass.textSecondary,
+          );
+
+    return GlassSurface(
+      radius: 999,
+      blur: 0,
+      padding: EdgeInsets.symmetric(
+        horizontal: emphasized ? 12 : 9,
+        vertical: emphasized ? 6 : 4,
+      ),
+      child: Text(label, style: style),
     );
   }
 }

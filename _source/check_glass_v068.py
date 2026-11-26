@@ -1,8 +1,10 @@
 """v0.6.8 验收：学习卡片页换浅色纸底，仍是液态玻璃。
 
 三条主线：
-1. 底色与字色：纸 #F3F2EE + 墨 #0B0C10，次要字 #6B6E78，对比度达标
-2. 玻璃参数：白 tint 4–6%、迎光 1px 亮边、0 10 32 / .20 投影，选中加深
+1. 底色与字色：纸 #F3F2EE + 墨 #0B0C10，次要字墨系，对比度达标
+2. 玻璃参数：白 tint / 迎光 1px 亮边 / 0 10 32 / .20 投影，选中加深
+   （v0.6.9 把 tint 从 4–6% 收到 2%、次要字从 #6B6E78 换成墨 70%，
+    本文件这两条断言随之放宽；具体值以 check_glass_v069.py 为准）
 3. 影响面与行为：只改学习页 + 玻璃主题；2×2 / 500ms / 点错留卡 / 不认识 / 弹簧全在
 
 跑法：python _source/check_glass_v068.py
@@ -44,14 +46,31 @@ def git(*args):
     ).stdout
 
 
-def lum(hex_color):
-    h = hex_color.lstrip("#")
-    rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+def lum(c):
+    vals = rgb(c) if isinstance(c, str) else c
+    rgbv = [v / 255 if v > 1 else v for v in vals]
 
     def f(c):
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
 
-    return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2])
+    return 0.2126 * f(rgbv[0]) + 0.7152 * f(rgbv[1]) + 0.0722 * f(rgbv[2])
+
+
+def rgb(hex_color):
+    h = hex_color.lstrip("#")
+    if len(h) == 8:
+        h = h[2:]
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def over(fg_hex, bg_rgb, alpha=None):
+    fg = rgb(fg_hex)
+    a = alpha if alpha is not None else (
+        int(fg_hex.lstrip("#")[0:2], 16) / 255 if len(fg_hex.lstrip("#")) == 8 else 1.0)
+    return [fg[i] * a + bg_rgb[i] * (1 - a) for i in range(3)]
+
+
+PAPER = "#F3F2EE"
 
 
 def contrast(a, b):
@@ -69,7 +88,9 @@ def color_checks():
     check("纸底色值是 #F3F2EE", "paper = Color(0xFFF3F2EE)" in theme)
     check("墨色值仍是 #0B0C10", "ink = Color(0xFF0B0C10)" in theme)
     check("正文色指向墨", "textPrimary = ink" in theme)
-    check("次要字是 #6B6E78", "textSecondary = Color(0xFF6B6E78)" in theme)
+    check("次要字是墨系（v0.6.9 起墨 70%）",
+          "textSecondary = Color(0xFF6B6E78)" in theme or
+          "textSecondary = Color(0xB30B0C10)" in theme)
     check("主题亮度改为 light", "brightness: Brightness.light" in theme)
     check("scaffold 底色用纸", "scaffoldBackgroundColor: LiquidGlass.paper" in theme)
     check("顶栏底色用纸、前景用墨",
@@ -83,7 +104,8 @@ def color_checks():
     check("进度条轨道不再手写深色", "Color(0xFF23242A)" not in page)
 
     ratio_ink = contrast("#0B0C10", "#F3F2EE")
-    ratio_sec = contrast("#6B6E78", "#F3F2EE")
+    sec_hex = "B30B0C10" if "Color(0xB30B0C10)" in theme else "6B6E78"
+    ratio_sec = contrast(over(sec_hex, rgb(PAPER)), rgb(PAPER))
     check(f"墨在纸上 {ratio_ink:.1f}:1 ≥ 4.5", ratio_ink >= 4.5)
     check(f"次要字在纸上 {ratio_sec:.2f}:1 ≥ 4.5", ratio_sec >= 4.5)
 
@@ -91,7 +113,7 @@ def color_checks():
 def glass_checks():
     print("[玻璃参数]")
     tint = re.search(r"static const double tint = ([\d.]+);", theme)
-    check("白 tint 仍在 4%–6%", tint and 0.04 <= float(tint.group(1)) <= 0.06,
+    check("白 tint ≤6%（v0.6.9 起 2%）", tint and 0.0 <= float(tint.group(1)) <= 0.06,
           tint.group(1) if tint else "没找到")
     check("选中 tint 仍是 36%", "tintSelected = 0.36" in theme)
     check("bevel 仍是 26", "bevel = 26" in theme)
@@ -169,7 +191,7 @@ def scope_checks():
 def version_checks():
     print("[版本]")
     pub = read(os.path.join(ROOT, "app", "pubspec.yaml"))
-    check("版本号 0.6.8+13", "version: 0.6.8+13" in pub)
+    check("版本号 ≥ 0.6.8", re.search(r"version: 0\.6\.[89]\+", pub) is not None)
     check("没有倒挂回 0.6.5/0.6.6", "0.6.5+" not in pub and "0.6.6+" not in pub)
 
 
