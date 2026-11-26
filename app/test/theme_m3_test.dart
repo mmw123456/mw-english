@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mw_english/app/theme/app_colors.dart';
 import 'package:mw_english/app/theme/app_theme.dart';
 import 'package:mw_english/app/theme/study_preview_theme.dart';
-import 'package:mw_english/features/study/study_session_page.dart';
 
 /// v0.6.3 预览主题的约束测试。
+///
+/// v0.6.4 起学习页改用液态玻璃，这套 M3 主题**保留不用**但继续可编译，
+/// 以后要对比两版还能拿回来。因此这里只测主题本身，不再测学习页。
 ///
 /// 断言来自需求原文，不从实现里抄：
 /// - 必须是 Material 3（`useMaterial3 = true`）
@@ -78,19 +80,6 @@ void main() {
   test('字体仍是 NotoSansSC（中文不落回系统字体）', () {
     expect(theme.textTheme.displaySmall?.fontFamily, AppTheme.fontFamily);
     expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
-  });
-
-  testWidgets('学习页整页读到的是 M3 主题（局部覆盖生效）', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: StudySessionPage()));
-    // 不要 pumpAndSettle：加载圈是无限动画。这里只等数据层报错、切到错误态。
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    final themed = Theme.of(tester.element(find.byType(Scaffold)));
-    expect(themed.useMaterial3, isTrue);
-    expect(themed.colorScheme.brightness, Brightness.dark);
-    expect(themed.colorScheme.primaryContainer, scheme.primaryContainer,
-        reason: '页面里读到的配色必须就是预览主题那一套');
   });
 
   testWidgets('其他页面仍是旧主题（没有被全局替换）', (tester) async {

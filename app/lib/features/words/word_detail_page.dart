@@ -21,6 +21,7 @@ class WordDetailPage extends StatefulWidget {
     required this.wordKey,
     this.displayWord,
     this.showNext = false,
+    this.revealChinese = false,
     super.key,
   });
 
@@ -33,6 +34,13 @@ class WordDetailPage extends StatefulWidget {
   /// 下一张卡 —— 这样退出详情不会卡在已经答完的卡上。
   /// v0.6.1 去掉了上滑触发，详情页内容照常上下滚动。
   final bool showNext;
+
+  /// 这次进来直接显示中文，不看全局遮盖开关（v0.6.4）。
+  ///
+  /// 只有从学习会话进来的三种情况会传 true：不认识、答错后答对、新词答对。
+  /// 那正是最需要看到释义的时候，再让人点一下才显示没有意义。
+  /// 词库列表进详情不传，仍按全局开关走。
+  final bool revealChinese;
 
   @override
   State<WordDetailPage> createState() => _WordDetailPageState();
@@ -65,7 +73,8 @@ class _WordDetailPageState extends State<WordDetailPage> {
       if (!mounted) return;
       setState(() {
         _detail = detail;
-        _masked = masked;
+        // 学习会话进来：直接显示，全局开关是关是开都不管。
+        _masked = widget.revealChinese ? false : masked;
         _loading = false;
         if (detail == null) _error = '词库里没这个词';
       });
@@ -169,15 +178,20 @@ class _WordDetailPageState extends State<WordDetailPage> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         actions: [
-          IconButton(
-            tooltip: _masked ? '取消遮盖中文' : '遮盖中文',
-            onPressed: _toggleMask,
-            icon: Icon(
-              _masked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-              size: 20,
-              color: _masked ? AppColors.accent : AppColors.textSecondary,
+          // 学习会话进来的这一次是「专门来看意思」的，不给遮盖开关：
+          // 摆在那里只会让人误以为还能盖回去，实际那个开关是全局的。
+          if (!widget.revealChinese)
+            IconButton(
+              tooltip: _masked ? '取消遮盖中文' : '遮盖中文',
+              onPressed: _toggleMask,
+              icon: Icon(
+                _masked
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 20,
+                color: _masked ? AppColors.accent : AppColors.textSecondary,
+              ),
             ),
-          ),
         ],
       ),
       body: _body(),

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/theme/study_preview_theme.dart';
+import '../../app/theme/liquid_glass_preview_theme.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
@@ -22,8 +22,11 @@ import '../words/word_detail_page.dart';
 /// - 新词答对、或答错后才答对 → 先进详情整页，出来再下一张
 /// - 「不认识」（v0.6.2）：按首次答错记，直接进详情整页；已记过错的卡只跳详情
 ///
-/// 主题（v0.6.3 预览）：整页套 [StudyPreviewTheme.m3]，只有这一屏走 Material 3；
-/// 行为逻辑与 v0.6.2 完全一致，改的只有颜色、圆角、字阶和按压反馈。
+/// 主题（v0.6.4 预览）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
+/// 液态玻璃；行为逻辑与 v0.6.2 完全一致。
+///
+/// 玻璃只做在控件层（发音、不认识、四宫格），正文卡片保持不透明。
+/// v0.6.3 的 M3 主题文件保留未动，方便两版对比。
 class StudySessionPage extends StatelessWidget {
   const StudySessionPage({this.onlyReview = false, super.key});
 
@@ -32,10 +35,8 @@ class StudySessionPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Theme 放在 State 外面，页面内所有组件（含 Card / Button 的默认形状）
-    // 才会真正读到 M3 这一套。
     return Theme(
-      data: StudyPreviewTheme.m3,
+      data: LiquidGlassPreviewTheme.theme,
       child: _StudySessionView(onlyReview: onlyReview),
     );
   }
@@ -68,6 +69,10 @@ class _StudySessionPageState extends State<_StudySessionView> {
   bool _busy = false;
   Timer? _advanceTimer;
 
+  /// 已经自动读过词的队列下标。一张卡只自动读一次 —— 从详情页回来、
+  /// 页面重建、旋转屏幕都不重读；手动点「发音」不受这个集合限制。
+  final Set<int> _spokenIndexes = <int>{};
+
   int _newDone = 0;
   int _reviewDone = 0;
   int _firstRight = 0;
@@ -98,6 +103,9 @@ class _StudySessionPageState extends State<_StudySessionView> {
           ..addAll(session.cards);
         _loading = false;
       });
+      // 第一张卡也是「新出现的一张」，同样自动读。放 setState 外面，
+      // 语音失败不影响首帧。
+      _autoSpeak();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -216,7 +224,13 @@ class _StudySessionPageState extends State<_StudySessionView> {
   Future<void> _openDetailThenNext(StudyCard card) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => WordDetailPage(wordKey: card.wordKey, showNext: true),
+        builder: (_) => WordDetailPage(
+          wordKey: card.wordKey,
+          showNext: true,
+          // 从学习会话进来：中文直接显示，不遮盖。答错/不认识之后正是需要
+          // 立刻看到意思的时候，这时再让人点一下才显示没有意义。
+          revealChinese: true,
+        ),
       ),
     );
     if (!mounted) return;
@@ -231,6 +245,18 @@ class _StudySessionPageState extends State<_StudySessionView> {
       _progress = CardProgress();
       _busy = false;
     });
+    _autoSpeak();
+  }
+
+  /// 新卡出现就自动读一遍单词（新词 / 复习 / 重测都算）。
+  ///
+  /// 只读一次：按队列下标记账，同一张卡不重复读。语音失败静默跳过 ——
+  /// 自动读是附加动作，没装英文引擎不该弹提示打断学习。
+  void _autoSpeak() {
+    final card = _card;
+    if (card == null) return;
+    if (!_spokenIndexes.add(_index)) return;
+    unawaited(Speech.speak(card.word));
   }
 
   Future<void> _speak(String text) async {
@@ -245,7 +271,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
   void _openDetail(String wordKey) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => WordDetailPage(wordKey: wordKey),
+        // 同样是从学习会话进的详情页，中文直接显示。
+        builder: (_) => WordDetailPage(wordKey: wordKey, revealChinese: true),
       ),
     );
   }
@@ -256,9 +283,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
     return Scaffold(
+      backgroundColor: LiquidGlass.ink,
       appBar: AppBar(
         leading: IconButton(
           onPressed: _close,
@@ -278,17 +304,23 @@ class _StudySessionPageState extends State<_StudySessionView> {
         bottom: _loading || _session == null
             ? null
             : PreferredSize(
-                // 4 = M3 进度条默认轨道高度。
-                preferredSize: const Size.fromHeight(4),
+                preferredSize: const Size.fromHeight(3),
                 child: LinearProgressIndicator(
                   value: _queue.isEmpty
                       ? 0
                       : (_index / _queue.length).clamp(0.0, 1.0),
-                  backgroundColor: scheme.surfaceContainerHighest,
+                  backgroundColor: const Color(0xFF23242A),
                 ),
               ),
       ),
-      body: _body(),
+      // 氛围层必须在内容下面、且铺满整屏：玻璃要有东西可弯，
+      // 弯的是这层彩色光，不是纯墨底。
+      body: Stack(
+        children: [
+          const Positioned.fill(child: LiquidGlassBackdrop()),
+          Positioned.fill(child: _body()),
+        ],
+      ),
     );
   }
 
@@ -313,9 +345,10 @@ class _StudySessionPageState extends State<_StudySessionView> {
       return Center(
         child: Text(
           _error!,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: LiquidGlass.textSecondary),
         ),
       );
     }
@@ -332,9 +365,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   Widget _emptyState() {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
-    final scheme = theme.colorScheme;
+    final text = Theme.of(context).textTheme;
     final gap = _session?.quota.gapDays ?? 0;
     return Center(
       child: Padding(
@@ -342,8 +373,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.check_circle_outline_rounded,
-                size: 42, color: scheme.primary),
+            const Icon(Icons.check_circle_outline_rounded,
+                size: 42, color: LiquidGlass.textPrimary),
             const SizedBox(height: 16),
             Text('今天没有要学的词', style: text.titleMedium),
             const SizedBox(height: 8),
@@ -352,12 +383,15 @@ class _StudySessionPageState extends State<_StudySessionView> {
                   ? '断档 $gap 天，今天的复习已经清完。明天继续。'
                   : '复习清完了，新词配额也用完了。明天再来。',
               textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              style: text.bodyMedium?.copyWith(color: LiquidGlass.textSecondary),
             ),
             const SizedBox(height: 24),
-            OutlinedButton(
-              onPressed: _close,
-              child: const Text('返回'),
+            // 控件层 → 玻璃。空态这一屏同样只有墨底和氛围层可弯。
+            GlassSurface(
+              onTap: _close,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+              child: Text('返回', style: text.labelLarge),
             ),
           ],
         ),
@@ -366,9 +400,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   Widget _cardBody(StudyCard card) {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
-    final scheme = theme.colorScheme;
+    final text = Theme.of(context).textTheme;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -380,7 +412,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
             if (card.box > 0)
               Text(
                 '箱 ${card.box}',
-                style: text.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                style: text.labelMedium
+                    ?.copyWith(color: LiquidGlass.textTertiary),
               ),
           ],
         ),
@@ -392,19 +425,23 @@ class _StudySessionPageState extends State<_StudySessionView> {
         else ...[
           Text(
             '选出正确的中文意思',
-            style: text.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+            style: text.labelMedium?.copyWith(color: LiquidGlass.textSecondary),
           ),
           const SizedBox(height: 8),
           _optionGrid(card),
-          // 「不认识」：全宽、次要描边样式，跟四个选项明显不是一类（v0.6.2）。
+          // 「不认识」：全宽玻璃按钮，跟四个选项明显不是一类（v0.6.2）。
           // 答对后隐藏；点错后保留，此时点了只跳详情页、不重复记错。
           if (!_progress.resolved) ...[
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
-              child: OutlinedButton(
-                onPressed: _tapUnknown,
-                child: const Text('不认识'),
+              child: GlassSurface(
+                onTap: _tapUnknown,
+                minHeight: 48,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: Text('不认识', style: text.labelLarge),
+                ),
               ),
             ),
           ],
@@ -444,83 +481,100 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   Widget _badge(StudyCard card) {
-    final scheme = Theme.of(context).colorScheme;
     final label = card.isNew ? '新词' : (card.isRetest ? '今日重测' : '复习');
     return Text(
       label,
-      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: card.isNew ? scheme.primary : scheme.onSurfaceVariant,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            // 状态提示不上色：玻璃风格的强调靠亮度，不靠色相。
+            color: card.isNew
+                ? LiquidGlass.textPrimary
+                : LiquidGlass.textSecondary,
           ),
     );
   }
 
-  /// 单词区块：三级深浅里的中间一档（surfaceContainer），整块是一张 M3 卡。
+  /// 单词区块：正文卡片，**不做玻璃**（压字的区域要稳，背景变化不能透上来）。
+  /// 只有里面那颗「发音」是控件，走玻璃。
   Widget _wordHead(StudyCard card) {
     final theme = Theme.of(context);
     final text = theme.textTheme;
-    final scheme = theme.colorScheme;
 
-    return Card.filled(
-      color: scheme.surfaceContainer,
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(card.word, style: text.displaySmall),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (card.phonetic.isNotEmpty) ...[
-                  Text(
-                    '/${card.phonetic}/',
-                    style: text.bodyLarge
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                FilledButton.tonalIcon(
-                  onPressed: () => _speak(card.word),
-                  icon: const Icon(Icons.volume_up_rounded),
-                  label: const Text('发音'),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: LiquidGlass.sheet,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(card.word, style: text.displaySmall),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (card.phonetic.isNotEmpty) ...[
+                Text(
+                  '/${card.phonetic}/',
+                  style: text.bodyLarge,
                 ),
+                const SizedBox(width: 12),
               ],
-            ),
-          ],
-        ),
+              GlassSurface(
+                onTap: () => _speak(card.word),
+                radius: LiquidGlass.bevel,
+                blur: 4,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.volume_up_rounded,
+                        size: 16, color: LiquidGlass.textPrimary),
+                    const SizedBox(width: 6),
+                    // 玻璃上的中文：16 / 700，细字会碎在高光边上。
+                    Text('发音',
+                        style: text.labelLarge
+                            ?.copyWith(color: LiquidGlass.textPrimary)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   Widget _optionTile(int i, String label) {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
-    final scheme = theme.colorScheme;
+    final text = Theme.of(context).textTheme;
     final state = _progress.stateOf(i);
 
-    // 三级深浅 + 容器角色（v0.6.3 预览）：未选 = surfaceContainerHigh，
-    // 选对 = primaryContainer，点错 = errorContainer，答完后剩下的保持
-    // surfaceContainerHigh 但文字降到 onSurfaceVariant。
-    var bg = scheme.surfaceContainerHigh;
-    var fg = scheme.onSurface;
-    var letterFg = scheme.onSurfaceVariant;
+    // 玻璃没有颜色，状态只调 tint 和亮度：
+    // 未选 = 白 5%，选中 = 白 36% + 高光更亮，点错 = 那支粉的低透明度 tint。
+    var tintColor = Colors.white;
+    var tintAlpha = LiquidGlass.tint;
+    var highlight = 1.0;
+    var fg = LiquidGlass.textPrimary;
+    var letterFg = LiquidGlass.textSecondary;
     IconData? mark;
 
     switch (state) {
       case OptionState.correct:
-        bg = scheme.primaryContainer;
-        fg = scheme.onPrimaryContainer;
-        letterFg = scheme.onPrimaryContainer;
+        tintAlpha = LiquidGlass.tintSelected;
+        highlight = 1.6;
         mark = Icons.check_rounded;
       case OptionState.wrong:
-        bg = scheme.errorContainer;
-        fg = scheme.onErrorContainer;
-        letterFg = scheme.onErrorContainer;
+        tintColor = LiquidGlass.wrongPink;
+        tintAlpha = 0.22;
+        highlight = 1.2;
+        fg = LiquidGlass.textPrimary;
+        letterFg = LiquidGlass.textPrimary;
         mark = Icons.close_rounded;
       case OptionState.dimmed:
-        fg = scheme.onSurfaceVariant;
+        tintAlpha = 0.03;
+        fg = LiquidGlass.textTertiary;
+        letterFg = LiquidGlass.textTertiary;
       case OptionState.neutral:
         break;
     }
@@ -529,53 +583,48 @@ class _StudySessionPageState extends State<_StudySessionView> {
         state == OptionState.correct ||
         state == OptionState.dimmed;
 
-    return Card.filled(
-      color: bg,
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: disabled ? null : () => _tap(i),
-        child: ConstrainedBox(
-          // 76 沿用 v0.6.1 的最小高度：保证长释义与短释义同高、手指好点。
-          constraints: const BoxConstraints(minHeight: 76),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Text(
-                  String.fromCharCode(65 + i),
-                  style: text.labelLarge?.copyWith(color: letterFg),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: text.titleMedium?.copyWith(color: fg),
-                  ),
-                ),
-                if (mark != null) Icon(mark, color: fg),
-              ],
+    return GlassSurface(
+      onTap: disabled ? null : () => _tap(i),
+      minHeight: 76,
+      radius: LiquidGlass.bevel,
+      tintColor: tintColor,
+      tintAlpha: tintAlpha,
+      highlight: highlight,
+      child: Row(
+        children: [
+          Text(
+            String.fromCharCode(65 + i),
+            style: text.labelLarge?.copyWith(color: letterFg),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              style: text.titleMedium?.copyWith(color: fg),
             ),
           ),
-        ),
+          if (mark != null) Icon(mark, color: fg),
+        ],
       ),
     );
   }
 
   /// 释义缺失时的兜底：不记分、不阻塞，直接跳过。
   Widget _brokenCard() {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '这个词没有可用释义，跳过。',
-          style: theme.textTheme.bodyMedium
-              ?.copyWith(color: scheme.onSurfaceVariant),
+          style: text.bodyMedium?.copyWith(color: LiquidGlass.textSecondary),
         ),
         const SizedBox(height: 16),
-        OutlinedButton(onPressed: _next, child: const Text('跳过')),
+        GlassSurface(
+          onTap: _next,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: Text('跳过', style: text.labelLarge),
+        ),
       ],
     );
   }
@@ -614,15 +663,14 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   Widget _summaryRow(String label, String value) {
-    final theme = Theme.of(context);
-    final text = theme.textTheme;
+    final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
           Text(label,
               style: text.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                  ?.copyWith(color: LiquidGlass.textSecondary)),
           const Spacer(),
           Text(value, style: text.titleMedium),
         ],
