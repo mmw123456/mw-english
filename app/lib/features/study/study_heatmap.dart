@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
@@ -11,9 +13,14 @@ import '../../data/dao/study_dao.dart';
 /// 它是**内容层**，所以是纸面卡（[AppColors.surface] + 0.5px 描边），
 /// 不是玻璃 —— 跟列表行、正文卡同一条规则。
 ///
-/// 颜色只有一支蓝的单色阶（[AppColors.accentBlue]）：没学 = 纸面卡底 +
+/// 颜色只有一支蓝的单色阶（[AppColors.accentBlue]）：没学 = 墨 5% 底 +
 /// 0.5px 描边；1–9 词 25%、10–19 词 50%、20–29 词 75%、30+ 词 100%。
 /// 未来的格子（今天之后）**不画**，不是「没学」——留白比涂灰更不会骗人。
+///
+/// v0.7.5 空态三件：空格从纸面卡底改墨 5%（原来跟卡片同色，远看像没加载）；
+/// 整张图一天都没记时，标题下多一行「从今天开始记」；今天那格加 1.5px
+/// 墨 60% 描边，跟历史格分开。蓝阶四档没动；格子尺寸改为向下取到 0.1px，
+/// 12 列严格不超可用宽（超窄容器里也不会缺一列）。
 class StudyHeatmap extends StatefulWidget {
   const StudyHeatmap({
     required this.totals,
@@ -41,10 +48,17 @@ class StudyHeatmap extends StatefulWidget {
   /// 格子与间距。
   static const double gap = 4;
 
-  /// 一格的填充色。0 走纸面卡底（另加描边），其余按档。
+  /// 今天那格的描边：墨 60%，1.5px（v0.7.5）。
+  ///
+  /// 用前景描边（`foregroundDecoration`）而不是普通 border：border 会从内部
+  /// 吃掉 1.5px，22px 的格子上填充会明显缩一圈。前景描边不占布局，格子大小
+  /// 与蓝阶色块都不变。色值在 [AppColors.heatmapTodayBorder]，这里不写 hex。
+  static const Color todayBorder = AppColors.heatmapTodayBorder;
+
+  /// 一格的填充色。0 走墨 5% 底（另加描边），其余按档。
   @visibleForTesting
   static Color colorFor(int total) {
-    if (total <= 0) return AppColors.surface;
+    if (total <= 0) return AppColors.heatmapEmpty;
     if (total < 10) return AppColors.accentBlue.withValues(alpha: 0.25);
     if (total < 20) return AppColors.accentBlue.withValues(alpha: 0.50);
     if (total < 30) return AppColors.accentBlue.withValues(alpha: 0.75);
@@ -80,6 +94,18 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
 
   DayTotal _totalOf(DateTime d) => widget.totals[StudyDao.dayKey(d)] ??
       DayTotal.empty;
+
+  /// 12 周窗口里有没有任何一天真的学过（v0.7.5）。
+  ///
+  /// 用来决定标题下要不要显示「从今天开始记」：一格填上就消失。
+  /// 只看窗口内的格子，`totals` 里更早的记录不算 —— 图上没画的东西不能
+  /// 影响图上的空态文案。
+  bool get _hasAnyRecord {
+    for (var i = 0; i < StudyHeatmap.weeks * StudyHeatmap.daysPerWeek; i++) {
+      if (_totalOf(_shift(_start, i)).total > 0) return true;
+    }
+    return false;
+  }
 
   /// 这一列要不要标月份：该列周一与上一列周一的月份不同就标。
   String? _monthLabel(int col) {
@@ -120,13 +146,30 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
               ),
             ],
           ),
+          if (!_hasAnyRecord) ...[
+            const SizedBox(height: 6),
+            Text(
+              '从今天开始记',
+              key: const ValueKey('heatmap-empty-hint'),
+              style: text.labelSmall?.copyWith(
+                color: AppColors.textTertiary,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, constraints) {
-              final cell = ((constraints.maxWidth -
-                          StudyHeatmap.gap * (StudyHeatmap.weeks - 1)) /
-                      StudyHeatmap.weeks)
-                  .clamp(12.0, 30.0);
+              // 向下取到 0.1px，保证 12 列总宽**严格不超**可用宽（v0.7.5）。
+              // 原写法直接拿除不尽的小数去排，正常屏宽刚好贴满、不出事；
+              // 但 cell 的下限 12 在超窄容器里（分屏、显示缩放）会把总宽顶出
+              // 卡片，最右列就真的被切了。宁可格子小一点，也不让 12 列缺一列。
+              final raw = (constraints.maxWidth -
+                      StudyHeatmap.gap * (StudyHeatmap.weeks - 1)) /
+                  StudyHeatmap.weeks;
+              final cell = math.min(
+                30.0,
+                math.max(4.0, (raw * 10).floorToDouble() / 10),
+              );
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,8 +219,10 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
     }
 
     final total = _totalOf(date).total;
-    final selected = StudyDao.dayKey(_selected ?? _today) ==
-        StudyDao.dayKey(date);
+    final key = StudyDao.dayKey(date);
+    final selected = StudyDao.dayKey(_selected ?? _today) == key;
+    final isToday = key == StudyDao.dayKey(_today);
+    final radius = BorderRadius.circular(3);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -185,12 +230,13 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
       child: Semantics(
         label: '${date.month}月${date.day}日，$total 词',
         child: Container(
-          key: ValueKey('heat-cell-${StudyDao.dayKey(date)}'),
+          key: ValueKey('heat-cell-$key'),
           width: cell,
           height: cell,
           decoration: BoxDecoration(
             color: StudyHeatmap.colorFor(total),
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: radius,
+            // 空格底色改墨 5%（v0.7.5）后边框仍保留，网格才有格线。
             border: total == 0
                 ? Border.all(color: AppColors.divider, width: 0.5)
                 : null,
@@ -202,6 +248,16 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
                   ]
                 : null,
           ),
+          // 今天：1.5px 墨 60% 前景描边。不占布局，不缩填充。
+          foregroundDecoration: isToday
+              ? BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: StudyHeatmap.todayBorder,
+                    width: 1.5,
+                  ),
+                )
+              : null,
         ),
       ),
     );

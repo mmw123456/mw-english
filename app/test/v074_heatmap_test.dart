@@ -10,7 +10,8 @@ import 'package:mw_english/features/study/study_heatmap.dart';
 ///
 /// 断言取自需求原文：
 /// - 最近 12 周 × 7 天，一格一天；月份小字在上方
-/// - 没学 = 纸面卡底 + 0.5px 描边；1–9 / 10–19 / 20–29 / 30+ 四档 25/50/75/100%
+/// - 没学 = 墨 5% 底 + 0.5px 描边（v0.7.5 从纸面卡底改来）；
+///   1–9 / 10–19 / 20–29 / 30+ 四档 25/50/75/100%
 /// - 点一格，下方小字换成那天的数据
 /// - 右上角「连续 N 天」
 /// - 区块是纸面卡，不是玻璃
@@ -56,14 +57,14 @@ void main() {
         reason: '明天还没发生，不能画成「没学」');
   });
 
-  testWidgets('没学的那天：纸面卡底 + 0.5px 描边', (tester) async {
+  testWidgets('没学的那天：墨 5% 底 + 0.5px 描边（v0.7.5 改底色）', (tester) async {
     await pumpHeatmap(tester);
 
     final cell = tester.widget<Container>(
       find.byKey(const ValueKey('heat-cell-2026-11-25')),
     );
     final deco = cell.decoration! as BoxDecoration;
-    expect(deco.color, AppColors.surface);
+    expect(deco.color, AppColors.heatmapEmpty);
     expect(deco.border, isNotNull);
     expect((deco.border! as Border).top.width, 0.5);
   });
@@ -90,7 +91,7 @@ void main() {
   });
 
   test('色阶四档的边界', () {
-    expect(StudyHeatmap.colorFor(0), AppColors.surface);
+    expect(StudyHeatmap.colorFor(0), AppColors.heatmapEmpty);
     expect(StudyHeatmap.colorFor(1).a, closeTo(0.25, 0.01));
     expect(StudyHeatmap.colorFor(9).a, closeTo(0.25, 0.01));
     expect(StudyHeatmap.colorFor(10).a, closeTo(0.50, 0.01));

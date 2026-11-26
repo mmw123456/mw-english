@@ -124,11 +124,13 @@ class _StudyPageState extends State<StudyPage>
                   _LapseNotice(stats: _stats),
                 ],
                 const SizedBox(height: 20),
-                // 两个主按钮都是玻璃胶囊（v0.7.0）。主操作靠 tint 更深一档区分，
-                // 不另加颜色。
+                // 两个主按钮都是玻璃胶囊（v0.7.0）。v0.7.5 起主操作改用橙 tint
+                // 10%（跟进度环同一支暖色），次操作保持无色白 tint —— 主次既靠
+                // 深浅、也靠色温分开。
                 _GlassButton(
                   label: '开始学习',
                   tint: 0.10,
+                  tintColor: AppColors.ringOrange,
                   onTap: _loading ? null : () => _start(onlyReview: false),
                 ),
                 const SizedBox(height: 12),
@@ -302,18 +304,22 @@ class _RuleNote extends StatelessWidget {
 /// 全宽玻璃胶囊按钮（v0.7.0）。
 ///
 /// 玻璃只做控件层：0 磨砂（胶囊上 1px 模糊也看不出来，省一层 saveLayer）、
-/// 999 圆角、`.20` 投影。主操作把白 tint 提到 10%，跟次要操作拉开一档，
-/// 不引第二个颜色。
+/// 999 圆角、`.20` 投影。主操作把 tint 提到 10% 并染橙（v0.7.5），跟次要
+/// 操作的无色 6% 拉开两档；文字保持墨色。
 class _GlassButton extends StatelessWidget {
   const _GlassButton({
     required this.label,
     required this.onTap,
     required this.tint,
+    this.tintColor,
   });
 
   final String label;
   final VoidCallback? onTap;
   final double tint;
+
+  /// null = 白 tint。主操作传 [AppColors.ringOrange]。
+  final Color? tintColor;
 
   @override
   Widget build(BuildContext context) {
@@ -326,6 +332,7 @@ class _GlassButton extends StatelessWidget {
         onTap: onTap,
         radius: 999,
         blur: 0,
+        tintColor: tintColor,
         tintAlpha: tint,
         minHeight: 56,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),

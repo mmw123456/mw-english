@@ -8,9 +8,12 @@ import '../../app/theme/liquid_glass.dart';
 
 /// 首页任务卡的进度环（v0.7.4）。
 ///
-/// 直径 132、线宽 12、圆头端点；轨道是墨 10%，填充是 [AppColors.accentBlue]
-/// （纸上 5.26:1）。填充比例 = 今日新词已学 / 今日目标，与环里那组数字同源，
-/// 所以不会出现「数字 13、环却按别的分母画」这种事。
+/// 直径 132、线宽 12、圆头端点；轨道是墨 10%，填充是 [AppColors.ringOrange]
+/// （纸上 3.48:1，图元线 ≥3:1）。填充比例 = 今日新词已学 / 今日目标，与环里
+/// 那组数字同源，所以不会出现「数字 13、环却按别的分母画」这种事。
+///
+/// v0.7.5：填充由冷色蓝换暖橙 —— 首页按「暖 = 今天 / 进行中」分工，蓝退到
+/// 热力图。尺寸、线宽、轨道、弹簧一律没动。
 ///
 /// 动效只有一条：**用全 App 那条弹簧**（[LiquidGlass.spring]，300 / 24 / 0.8）
 /// 从旧值扫到新值，**不从 0 重播**。首次出现时旧值天然是 0，看起来就是
@@ -128,10 +131,14 @@ class ProgressRingPainter extends CustomPainter {
   const ProgressRingPainter({
     required this.progress,
     required this.strokeWidth,
+    this.color = AppColors.ringOrange,
   });
 
   final double progress;
   final double strokeWidth;
+
+  /// 填充色。默认就是首页那支暖橙（v0.7.5），调用点不用传。
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -164,11 +171,13 @@ class ProgressRingPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round
-        ..color = AppColors.accentBlue,
+        ..color = color,
     );
   }
 
   @override
   bool shouldRepaint(ProgressRingPainter old) =>
-      old.progress != progress || old.strokeWidth != strokeWidth;
+      old.progress != progress ||
+      old.strokeWidth != strokeWidth ||
+      old.color != color;
 }

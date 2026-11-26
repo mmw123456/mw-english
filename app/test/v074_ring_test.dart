@@ -111,13 +111,15 @@ void main() {
     );
   });
 
-  testWidgets('尺寸与线宽：直径 132、线宽 12、轨道墨 10%、填充蓝', (tester) async {
+  testWidgets('尺寸与线宽：直径 132、线宽 12、轨道墨 10%、填充暖橙（v0.7.5）',
+      (tester) async {
     await pumpCard(tester, TodayCard(stats: stats(), loading: false));
 
     expect(ProgressRing.diameter, 132);
     expect(ProgressRing.stroke, 12);
     expect(ProgressRing.track, const Color(0x1A0B0C10));
-    expect(AppColors.accentBlue, const Color(0xFF2E4BFF));
+    expect(AppColors.ringOrange, const Color(0xFFE8490F));
+    expect(painterOf(tester).color, AppColors.ringOrange);
 
     final size = tester.getSize(find.byType(ProgressRing));
     expect(size.width, 132);
