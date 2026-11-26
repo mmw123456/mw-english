@@ -38,6 +38,11 @@ def read(path):
         return f.read()
 
 
+def _version_at_least(pub, want):
+    m = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)", pub, re.M)
+    return bool(m) and tuple(map(int, m.groups())) >= tuple(want)
+
+
 db = sqlite3.connect(DB)
 # user_added_words 是 App 首次启动才建的表，assets 里没有。
 # 用 TEMP 表补出来，只为验证 SQL 能执行；不写回词库文件。
@@ -179,7 +184,8 @@ def source_checks():
 def version_checks():
     print("[版本]")
     pub = read(os.path.join(ROOT, "app", "pubspec.yaml"))
-    check("版本号 0.6.7+12", "version: 0.6.7+12" in pub)
+    check("版本号 ≥ 0.6.7（不回退）", _version_at_least(pub, (0, 6, 7)),
+          pub.splitlines()[4] if len(pub.splitlines()) > 4 else "")
 
 
 cjk_checks()

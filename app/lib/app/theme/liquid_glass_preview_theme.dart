@@ -4,12 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
 
-/// v0.6.4 预览：**只给学习卡片页**用的液态玻璃主题。
+/// **只给学习卡片页**用的液态玻璃主题。
 ///
 /// 风格来源 guanmo-ai/design-style 的 014 液态玻璃。规则按原文落实：
 /// - 玻璃本身没有颜色：只有极淡白 tint（4%–6%）、迎光侧 1px 亮边、投影；
 /// - 亮边方向固定左上（-37°），不是整圈描边 —— 整圈白边就是 2020 年的毛玻璃；
-/// - 玻璃只放在控件层（发音、不认识、四宫格），正文卡片保持不透明。
+/// - 背景亮时字用墨（规则 05）：纸底 #F3F2EE 上正文用 #0B0C10。
+///
+/// v0.6.8：底色从墨换成风格自带的纸 #F3F2EE，字色跟着底走。玻璃参数没变
+/// （白 tint 5% 在纸底上几乎看不见，这是正常的，玻璃感靠亮边与投影）。
 ///
 /// **诚实标注：这是近似效果，不是真折射。**
 /// 半透明 + 背景模糊 + 方向性高光 + 投影 + 少量磨砂，能让人看出「玻璃压在
@@ -19,15 +22,22 @@ import 'app_theme.dart';
 class LiquidGlass {
   const LiquidGlass._();
 
-  /// 墨色底。风格原文的页面底色。
+  /// 纸底。014 风格自带的页面底色（v0.6.8 起）。
+  static const Color paper = Color(0xFFF3F2EE);
+
+  /// 墨。纸上的正文色，纸上对比约 17.5:1。
   static const Color ink = Color(0xFF0B0C10);
 
-  /// 正文卡片（单词区块）。不透明，不做玻璃 —— 压字的地方要稳。
-  static const Color sheet = Color(0xFF141519);
+  static const Color textPrimary = ink;
 
-  static const Color textPrimary = Color(0xFFF5F6F8);
-  static const Color textSecondary = Color(0xFF9B9DA7);
-  static const Color textTertiary = Color(0xFF60626C);
+  /// 纸上次要字：对比约 4.5:1。音标、今日重测、选出正确的中文意思都用它。
+  static const Color textSecondary = Color(0xFF6B6E78);
+
+  /// 纸底上不再往下掉一档：再灰就跌破 4.5:1。第三级与次要字同值。
+  static const Color textTertiary = textSecondary;
+
+  /// 已揭晓、不可再选的那几个选项：可以淡，因为不承载待读信息。
+  static const Color textDisabled = Color(0x610B0C10);
 
   /// 点错态用的那支粉，同时也是背景氛围色之一。
   static const Color wrongPink = Color(0xFFFF2E7E);
@@ -50,12 +60,23 @@ class LiquidGlass {
     Color(0xFF2E4BFF),
   ];
 
-  /// 投影 0 10px 32px rgb(0 0 0 / .18)。
+  /// 常态投影 0 10px 32px rgb(0 0 0 / .20)。
+  ///
+  /// v0.6.8 由 .18 略加深：纸底比墨底更容易看出投影，太浅会显得脏。
   static const List<BoxShadow> shadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x2E000000),
+      color: Color(0x33000000),
       offset: Offset(0, 10),
       blurRadius: 32,
+    ),
+  ];
+
+  /// 选中态投影：再深一档，配合放大与白 tint 让选中项浮起来。
+  static const List<BoxShadow> shadowSelected = <BoxShadow>[
+    BoxShadow(
+      color: Color(0x47000000),
+      offset: Offset(0, 12),
+      blurRadius: 34,
     ),
   ];
 
@@ -81,37 +102,49 @@ class LiquidGlassPreviewTheme {
   static ThemeData _build() {
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      // 纸底是浅色，主题也跟着切到 light —— 否则系统控件（进度条、
+      // 涟漪、图标默认色）会按深色算，落到纸上全是白字。
+      brightness: Brightness.light,
       fontFamily: AppTheme.fontFamily,
-      // 玻璃没有颜色，所以不给配色系统挑种子：直接给中性白字 + 墨底，
+      // 玻璃没有颜色，所以不给配色系统挑种子：直接给墨字 + 纸底，
       // 避免 fromSeed 又生成一支跟风格无关的彩色。
-      colorScheme: const ColorScheme.dark(
-        primary: LiquidGlass.textPrimary,
-        onPrimary: LiquidGlass.ink,
-        secondary: LiquidGlass.textPrimary,
-        onSecondary: LiquidGlass.ink,
-        surface: LiquidGlass.ink,
-        onSurface: LiquidGlass.textPrimary,
+      colorScheme: const ColorScheme.light(
+        primary: LiquidGlass.ink,
+        onPrimary: LiquidGlass.paper,
+        secondary: LiquidGlass.ink,
+        onSecondary: LiquidGlass.paper,
+        surface: LiquidGlass.paper,
+        onSurface: LiquidGlass.ink,
         onSurfaceVariant: LiquidGlass.textSecondary,
         error: LiquidGlass.wrongPink,
-        onError: LiquidGlass.ink,
+        onError: LiquidGlass.paper,
       ),
-      scaffoldBackgroundColor: LiquidGlass.ink,
+      scaffoldBackgroundColor: LiquidGlass.paper,
       textTheme: _textTheme(),
       appBarTheme: const AppBarTheme(
-        backgroundColor: LiquidGlass.ink,
+        backgroundColor: LiquidGlass.paper,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        foregroundColor: LiquidGlass.textPrimary,
+        // 返回 X、书本图标走这里。
+        foregroundColor: LiquidGlass.ink,
+        // 顶栏「1 / 31」：墨色，16 / 700。
+        titleTextStyle: TextStyle(
+          fontFamily: AppTheme.fontFamily,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: LiquidGlass.ink,
+        ),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: LiquidGlass.textPrimary,
-        linearTrackColor: Color(0xFF23242A),
+        color: LiquidGlass.ink,
+        // 墨 12%：纸上的进度轨道，够看得见又不抢顶栏。
+        linearTrackColor: Color(0x1F0B0C10),
       ),
+      // 提示条仍走墨底纸字：它浮在纸面上，深色块反而更清楚。
       snackBarTheme: const SnackBarThemeData(
-        backgroundColor: Color(0xFF23242A),
+        backgroundColor: LiquidGlass.ink,
         contentTextStyle: TextStyle(
-          color: LiquidGlass.textPrimary,
+          color: LiquidGlass.paper,
           fontFamily: AppTheme.fontFamily,
           fontSize: 14,
         ),
@@ -124,6 +157,7 @@ class LiquidGlassPreviewTheme {
   static TextTheme _textTheme() {
     return const TextTheme(
       // 英文单词不是中文，可以放大，但 36 足够；再大就把音标挤下去了。
+      // 纸底上压字的颜色是墨，不是白。
       displaySmall: TextStyle(
         fontFamily: AppTheme.fontFamily,
         fontSize: 36,
@@ -181,16 +215,16 @@ class LiquidGlassPreviewTheme {
         fontSize: 12,
         height: 1.3,
         fontWeight: FontWeight.w600,
-        color: LiquidGlass.textTertiary,
+        color: LiquidGlass.textSecondary,
       ),
     );
   }
 }
 
-/// 页面底的氛围层：墨色 + 五团低透明度彩色光。
+/// 页面底的氛围层：纸底 + 五团低透明度彩色光。
 ///
 /// 玻璃要有东西可弯才看得出来，所以这层不是装饰，是玻璃的「底片」。
-/// 透明度压在 0.10–0.20，文字仍在墨底上，不跟字抢对比度。
+/// 纸底上用 9%–12%：颜色看得出在流动，墨字仍在 15:1 以上。
 class LiquidGlassBackdrop extends StatelessWidget {
   const LiquidGlassBackdrop({super.key});
 
@@ -199,36 +233,36 @@ class LiquidGlassBackdrop extends StatelessWidget {
     return IgnorePointer(
       child: Stack(
         children: [
-          const Positioned.fill(child: ColoredBox(color: LiquidGlass.ink)),
+          const Positioned.fill(child: ColoredBox(color: LiquidGlass.paper)),
           _Aura(
             color: LiquidGlass.aura[0],
             alignment: const Alignment(-1.0, -0.85),
             size: 380,
-            opacity: 0.18,
+            opacity: 0.12,
           ),
           _Aura(
             color: LiquidGlass.aura[1],
             alignment: const Alignment(0.95, -0.45),
             size: 320,
-            opacity: 0.14,
+            opacity: 0.10,
           ),
           _Aura(
             color: LiquidGlass.aura[2],
             alignment: const Alignment(-0.85, 0.55),
             size: 300,
-            opacity: 0.10,
+            opacity: 0.09,
           ),
           _Aura(
             color: LiquidGlass.aura[3],
             alignment: const Alignment(0.9, 0.8),
             size: 360,
-            opacity: 0.16,
+            opacity: 0.11,
           ),
           _Aura(
             color: LiquidGlass.aura[4],
             alignment: const Alignment(0.1, 0.35),
             size: 420,
-            opacity: 0.12,
+            opacity: 0.10,
           ),
         ],
       ),
@@ -288,6 +322,7 @@ class GlassSurface extends StatelessWidget {
     this.blur = 6,
     this.minHeight,
     this.overlay,
+    this.shadow = LiquidGlass.shadow,
     super.key,
   });
 
@@ -311,6 +346,9 @@ class GlassSurface extends StatelessWidget {
   /// 画在 tint 之上、内容之下的一层（触点高光用）。不吃点击。
   final Widget? overlay;
 
+  /// 选中态传 [LiquidGlass.shadowSelected] 让投影加深。
+  final List<BoxShadow> shadow;
+
   @override
   Widget build(BuildContext context) {
     final base = tintColor ?? Colors.white;
@@ -328,7 +366,7 @@ class GlassSurface extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        boxShadow: LiquidGlass.shadow,
+        boxShadow: shadow,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),

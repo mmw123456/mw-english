@@ -141,7 +141,10 @@ def order_checks(c):
 def dao_checks(src):
     sql_sites = re.findall(r"\['([^']*)', q, '\$q%', limit\]", src)
     check("三处搜索参数只剩前缀写法", len(sql_sites) == 3 and all(s == "$q%" for s in sql_sites), f"{sql_sites}")
-    check("word_dao 里不再有 %q%", "%$q%" not in src)
+    # v0.6.7 起中文查词走 `translation LIKE '%q%'`，所以不能再断言「全文件没有 %q%」；
+    # 这条规则的本意是「英文单词列不许退回包含匹配」，按本意钉。
+    check("英文单词列不再用包含匹配",
+          "word_key LIKE '%" not in src and "word LIKE '%" not in src)
 
 
 def study_checks(src, flow):

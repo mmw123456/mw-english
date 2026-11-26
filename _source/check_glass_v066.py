@@ -39,7 +39,15 @@ def read(rel):
 
 
 def version_checks():
-    check("版本号 0.6.6+11", "version: 0.6.6+11" in read("pubspec.yaml"))
+    assert_version_at_least("0.6.6")
+
+
+def assert_version_at_least(want):
+    """版本只能往前，不能倒挂回旧版（v0.6.7 起这里不再钉死小版本号）。"""
+    pub = read("pubspec.yaml")
+    m = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)", pub, re.M)
+    check(f"版本号 ≥ {want}", bool(m) and tuple(map(int, m.groups())) >= tuple(
+        map(int, want.split("."))), m.group(0) if m else "没找到 version")
 
 
 def theme_checks():
@@ -95,6 +103,8 @@ def scope_checks():
         "app/lib/features/study/study_session_page.dart",
         # 例外：答对去向这条规则本身就写在这个纯函数里，改的是流程不是数据访问。
         "app/lib/data/study/study_flow.dart",
+        # 例外：v0.6.7 补中文查词按设计改了这个 DAO（只改查询，不碰表）。
+        "app/lib/data/dao/word_dao.dart",
     }
     allowed_other = {"app/pubspec.yaml", "项目日志.md"}
 

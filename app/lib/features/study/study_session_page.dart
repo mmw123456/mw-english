@@ -27,6 +27,7 @@ import '../words/word_detail_page.dart';
 ///
 /// 主题（v0.6.4 起）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
 /// 液态玻璃。v0.6.6 起单词框也换成玻璃（中间平坦、只弯边缘），行为不变。
+/// v0.6.8 起底色换成纸 #F3F2EE，字色跟着底走（墨 / #6B6E78）。
 ///
 /// 动效（v0.6.6）：全部走弹簧 [LiquidGlass.spring]，只改变换与透明度。
 class StudySessionPage extends StatelessWidget {
@@ -285,8 +286,11 @@ class _StudySessionPageState extends State<_StudySessionView> {
 
   @override
   Widget build(BuildContext context) {
+    // 纸底是浅色，进度条轨道也从主题取，别再手写深色值。
+    final track = Theme.of(context).progressIndicatorTheme.linearTrackColor;
+
     return Scaffold(
-      backgroundColor: LiquidGlass.ink,
+      backgroundColor: LiquidGlass.paper,
       appBar: AppBar(
         leading: IconButton(
           onPressed: _close,
@@ -311,12 +315,12 @@ class _StudySessionPageState extends State<_StudySessionView> {
                   value: _queue.isEmpty
                       ? 0
                       : (_index / _queue.length).clamp(0.0, 1.0),
-                  backgroundColor: const Color(0xFF23242A),
+                  backgroundColor: track,
                 ),
               ),
       ),
       // 氛围层必须在内容下面、且铺满整屏：玻璃要有东西可弯，
-      // 弯的是这层彩色光，不是纯墨底。
+      // 弯的是这层彩色光，不是纯纸底。
       body: Stack(
         children: [
           const Positioned.fill(child: LiquidGlassBackdrop()),
@@ -857,20 +861,24 @@ class _GlassOptionState extends State<_GlassOption>
         var tintColor = Colors.white;
         var tintAlpha = LiquidGlass.tint;
         var highlight = 1.0;
+        var shadow = LiquidGlass.shadow;
         var fg = LiquidGlass.textPrimary;
         var letterFg = LiquidGlass.textSecondary;
 
         if (state == OptionState.correct) {
           tintAlpha = LiquidGlass.tintSelected;
           highlight = 1.6;
+          // 选中态投影加深：纸底上光靠 36% 白 tint 不够浮起来。
+          shadow = LiquidGlass.shadowSelected;
         } else if (showWrong) {
           tintColor = LiquidGlass.wrongPink;
           tintAlpha = 0.22;
           highlight = 1.2;
         } else if (state == OptionState.dimmed) {
           tintAlpha = 0.03;
-          fg = LiquidGlass.textTertiary;
-          letterFg = LiquidGlass.textTertiary;
+          // 已揭晓的其余选项：淡到「不可选」，但不承担待读信息。
+          fg = LiquidGlass.textDisabled;
+          letterFg = LiquidGlass.textDisabled;
         }
 
         // 抖动：3.5 个来回，幅度随时间衰减，纯位移。
@@ -909,6 +917,7 @@ class _GlassOptionState extends State<_GlassOption>
                   tintColor: tintColor,
                   tintAlpha: tintAlpha,
                   highlight: highlight,
+                  shadow: shadow,
                   overlay: glow > 0.01
                       ? _TouchGlow(focal: _focal, opacity: glow)
                       : null,
