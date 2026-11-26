@@ -7,6 +7,7 @@ import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/press_scale.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
+import 'box_band.dart';
 import 'study_heatmap.dart';
 import 'study_session_page.dart';
 import 'today_card.dart';
@@ -35,6 +36,9 @@ class _StudyPageState extends State<StudyPage>
   Map<String, DayTotal> _dayTotals = const {};
   int _streak = 0;
 
+  /// 每个箱位的词数（v0.7.7 色带用）。箱 0 含还没进箱的 820 词。
+  Map<int, int> _boxCounts = const {};
+
   bool _loading = true;
 
   /// 划走再划回来不重建（v0.7.3）：进度、滚动位置、上一次读到的数字都在。
@@ -61,6 +65,7 @@ class _StudyPageState extends State<StudyPage>
         _studyDao.studyDayNumber(),
         _studyDao.dailyTotals(from: from, to: now),
         _studyDao.studyStreak(),
+        _studyDao.boxCounts(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -69,6 +74,7 @@ class _StudyPageState extends State<StudyPage>
         _dayNumber = results[2] as int;
         _dayTotals = results[3] as Map<String, DayTotal>;
         _streak = results[4] as int;
+        _boxCounts = results[5] as Map<int, int>;
         _loading = false;
       });
     } catch (_) {
@@ -157,6 +163,10 @@ class _StudyPageState extends State<StudyPage>
                 const SizedBox(height: 32),
                 const _SectionLabel('怎么排的'),
                 const SizedBox(height: 12),
+                // 六箱色带（v0.7.7）：七段按箱位色排，段宽按词数占比。
+                // 这条同时是全站图例 —— 词库色点、详情徽章、会话标签都认它。
+                BoxBand(counts: _boxCounts),
+                const SizedBox(height: 16),
                 const _RuleNote(
                   '六箱间隔 1 / 2 / 4 / 7 / 15 / 30 天。答对升一箱，答错降一箱'
                   '（不归零，已到 4 箱以上的词最低只落到 3 箱）。'

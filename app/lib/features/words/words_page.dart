@@ -6,8 +6,10 @@ import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
+import '../../app/widgets/box_badge.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
+import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/word_entry.dart';
@@ -29,6 +31,7 @@ class _WordsPageState extends State<WordsPage>
   static const _dao = WordDao();
   static const _settings = SettingsDao();
   static const _detailDao = DetailDao();
+  static const _studyDao = StudyDao();
 
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _debounce;
@@ -41,6 +44,10 @@ class _WordsPageState extends State<WordsPage>
   int _dictCount = 0;
   List<WordEntry> _myWords = const [];
   List<DictEntry> _addedWords = const [];
+
+  /// 每个词的当前箱位（v0.7.7）。没学过的词不在表里 → 按箱 0 画灰点。
+  /// 读失败时留空表，色点全部退成箱 0，不影响词库本身打开。
+  Map<String, int> _boxOf = const {};
 
   /// 当前排序。三态循环，见 [_cycleOrder]。
   _OrderMode _order = _OrderMode.original;
@@ -88,6 +95,11 @@ class _WordsPageState extends State<WordsPage>
       final words = await _dao.loadMyWords(limit: 1000);
       final added = await _dao.loadAddedWords();
       final masked = await _settings.maskChinese();
+      // 箱位读不到就不画色点，不能因为一张辅助表把整页打进错误态。
+      var boxOf = const <String, int>{};
+      try {
+        boxOf = await _studyDao.boxByWord();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _myCount = counts[0];
@@ -96,6 +108,7 @@ class _WordsPageState extends State<WordsPage>
         _myWords = words;
         _addedWords = added;
         _byAddedAt = words.reversed.toList();
+        _boxOf = boxOf;
         _masked = masked;
         _loading = false;
         if (_order == _OrderMode.random) _shuffled = _shuffle(words);
@@ -289,8 +302,9 @@ class _WordsPageState extends State<WordsPage>
         final mi = j - myOffset;
         if (mi >= 0 && mi < myWords.length) {
           final entry = myWords[mi];
-          return _WordRow(
+          return WordRow(
             entry: entry,
+            box: _boxOf[entry.wordKey] ?? 0,
             masked: _masked,
             revealed: _revealed.contains('w-${entry.wordKey}'),
             onToggleMask: () => _toggleReveal('w-${entry.wordKey}'),
@@ -299,7 +313,7 @@ class _WordsPageState extends State<WordsPage>
         }
 
         final added = _addedWords[j - addedOffset];
-        return _AddedRow(
+        return AddedRow(
           entry: added,
           masked: _masked,
           revealed: _revealed.contains('w-${added.word}'),
@@ -378,8 +392,9 @@ class _WordsPageState extends State<WordsPage>
         if (_hitMy.isNotEmpty) ...[
           _GroupLabel('我的词表 · ${_hitMy.length}'),
           for (final e in _hitMy)
-            _WordRow(
+            WordRow(
               entry: e,
+              box: _boxOf[e.wordKey] ?? 0,
               masked: _masked,
               revealed: _revealed.contains('w-${e.wordKey}'),
               onToggleMask: () => _toggleReveal('w-${e.wordKey}'),
@@ -390,7 +405,7 @@ class _WordsPageState extends State<WordsPage>
         if (_hitAdded.isNotEmpty) ...[
           _GroupLabel('自加词 · ${_hitAdded.length}'),
           for (final e in _hitAdded)
-            _AddedRow(
+            AddedRow(
               entry: e,
               masked: _masked,
               revealed: _revealed.contains('w-${e.word}'),
@@ -524,18 +539,27 @@ class _OrderToggle extends StatelessWidget {
   }
 }
 
-class _WordRow extends StatelessWidget {
-  const _WordRow({
+/// 我的词表的一行（v0.7.7 起公开）。
+///
+/// 公开是为了让 widget 测试能直接喂一份固定的箱位、断言色点颜色 ——
+/// [WordsPage] 本身依赖 sqflite，`flutter test` 里打不开库（踩坑 21），
+/// 从页面层测不到这一行。同 [TodayCard] 的处理方式。
+class WordRow extends StatelessWidget {
+  const WordRow({
     required this.entry,
     required this.onTap,
     required this.masked,
     required this.revealed,
     required this.onToggleMask,
+    this.box = 0,
   });
 
   final WordEntry entry;
   final VoidCallback onTap;
   final bool masked;
+
+  /// 当前箱位（v0.7.7）。没学过 = 0，画墨 35% 灰点。
+  final int box;
 
   /// 遮盖开着时，这一行当前是否已显示释义。
   final bool revealed;
@@ -562,6 +586,13 @@ class _WordRow extends StatelessWidget {
                 ),
               ),
             ),
+            // 箱位色点（v0.7.7）：序号与单词之间，8px 实心圆。
+            // 行高与释义排版不动，只是整行右移 16px。
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: BoxDot(box: box),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -605,8 +636,11 @@ class _WordRow extends StatelessWidget {
   }
 }
 
-class _AddedRow extends StatelessWidget {
-  const _AddedRow({
+/// 自加词的一行（v0.7.7 起公开，原因同 [WordRow]）。
+///
+/// 自加词不进调度，行首固定一颗墨 35% 灰点，与箱 0 同一支。
+class AddedRow extends StatelessWidget {
+  const AddedRow({
     required this.entry,
     required this.onTap,
     required this.onRemove,
@@ -635,6 +669,12 @@ class _AddedRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(width: 34, child: Icon(Icons.bookmark_rounded, size: 12, color: AppColors.textTertiary)),
+            // 自加词不进调度，没有箱位 → 固定墨 35% 灰点，与箱 0 同一支。
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: BoxDot(box: 0),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

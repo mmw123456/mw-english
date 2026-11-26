@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/liquid_glass.dart';
+import '../../app/widgets/box_badge.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
@@ -451,11 +452,13 @@ class _StudySessionPageState extends State<_StudySessionView> {
       children: [
         // 状态与箱数各一颗小胶囊，左右对齐；字号层级靠尺寸拉开（13 / 11），
         // 不靠颜色，玻璃语言里没有第二种色。
+        // v0.7.7：箱数那颗改 [BoxBadge] —— 淡底 + 8px 色点 + 墨字，与详情页
+        // 徽章同一套样式；状态那颗仍是玻璃，两者一眼分得开。
         Row(
           children: [
             StudyTagPill(label: _badgeLabel(card), emphasized: true),
             const Spacer(),
-            if (card.box > 0) StudyTagPill(label: '箱 ${card.box}'),
+            if (card.box > 0) BoxBadge(box: card.box),
           ],
         ),
         const SizedBox(height: 18),

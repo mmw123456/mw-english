@@ -152,9 +152,52 @@ class StudyDao {
     );
   }
 
-  /// 已斩（不再出现）的词数。
-  Future<int> killedCount() async {
+  /// 每个词的当前箱位（v0.7.7，词库列表的色点用）。
+  ///
+  /// 只返回**已经开始学**的词；没学过的词不在表里，调用方按箱 0 处理。
+  /// 星标但没开学的空壳（`started = 0`）也不算 —— 它还没有箱位。
+  Future<Map<String, int>> boxByWord() async {
     final db = await AppDatabase.open();
+    final rows = await db.query(
+      'study_record',
+      columns: ['word_key', 'box'],
+      where: 'started = 1',
+    );
+    return {
+      for (final r in rows) r['word_key'] as String: r['box'] as int,
+    };
+  }
+
+  /// 每个箱位的词数（v0.7.7，首页色带用）。返回 0–[Leitner.topBox] 七档。
+  ///
+  /// 箱 0 的口径是「还没进箱的词」：`my_words` 总数减去所有已进箱的。
+  /// 只算已进箱的会让新用户看到一条全空的色带，看不出「820 里还有多少没学」。
+  /// 自加词不进调度，也不计入。已斩的词不进任何一档。
+  Future<Map<int, int>> boxCounts() async {
+    final db = await AppDatabase.open();
+    final total = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM my_words'),
+        ) ??
+        0;
+    final rows = await db.rawQuery(
+      'SELECT box, COUNT(*) AS c FROM study_record '
+      'WHERE started = 1 AND killed = 0 AND box > 0 GROUP BY box',
+    );
+
+    final counts = <int, int>{for (var b = 0; b <= Leitner.topBox; b++) b: 0};
+    var placed = 0;
+    for (final r in rows) {
+      final box = (r['box'] as int).clamp(1, Leitner.topBox);
+      final c = (r['c'] as int?) ?? 0;
+      counts[box] = (counts[box] ?? 0) + c;
+      placed += c;
+    }
+    counts[0] = (total - placed).clamp(0, total);
+    return counts;
+  }
+
+  /// 已斩（不再出现）的词数。
+  Future<int> killedCount() async {    final db = await AppDatabase.open();
     final rows = await db.rawQuery('SELECT COUNT(*) FROM study_record WHERE killed = 1');
     return Sqflite.firstIntValue(rows) ?? 0;
   }

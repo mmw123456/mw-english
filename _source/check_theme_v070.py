@@ -196,7 +196,9 @@ def page_checks():
     # 词库
     search_block = words.split("class _SearchField")[1].split("/// 词表排序")[0]
     check("词库搜索框是玻璃胶囊", "GlassSurface(" in search_block and "radius: 999" in search_block)
-    rows = words.split("class _WordRow")[1].split("class _MeaningBlock")[0]
+    # v0.7.7：`_WordRow` 改公开成 `WordRow`（供 widget 测试喂固定箱位），
+    # 断言跟着读新类名 —— 踩坑 47：改名被门禁引用的类，同一轮就要改断言。
+    rows = words.split("class WordRow")[1].split("class _MeaningBlock")[0]
     check("词库列表行仍压纸、不上玻璃", "GlassSurface" not in rows and "AppColors.surface" not in rows)
 
     # 详情

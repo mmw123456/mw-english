@@ -47,7 +47,7 @@ class DetailDao {
 
     final starRows = await db.query(
       'study_record',
-      columns: ['starred'],
+      columns: ['starred', 'box', 'started'],
       where: 'word_key = ?',
       whereArgs: [key],
       limit: 1,
@@ -61,6 +61,8 @@ class DetailDao {
     );
 
     final forms = parseExchange((dic?['exchange'] as String?) ?? '');
+    final record = starRows.isEmpty ? null : starRows.first;
+    final started = ((record?['started'] as int?) ?? 0) == 1;
 
     return WordDetail(
       wordKey: key,
@@ -82,8 +84,11 @@ class DetailDao {
       tag: ((my?['tag'] as String?) ?? (dic?['tag'] as String?) ?? '').trim(),
       collins: (dic?['collins'] as int?) ?? ((my?['collins'] as int?) ?? 0),
       no: my?['no'] as int?,
+      // 箱位只对 820 词表里的词有意义：自加词与纯词典词不进调度，给 null。
+      // 星标空壳（started = 0）还没开学，按箱 0 算。
+      box: my == null ? null : (started ? (record?['box'] as int? ?? 0) : 0),
       isAdded: addedRows.isNotEmpty,
-      starred: ((starRows.isEmpty ? 0 : starRows.first['starred'] as int?) ?? 0) == 1,
+      starred: ((record?['starred'] as int?) ?? 0) == 1,
       forms: forms,
       synonyms: await _loadSynonyms(db, key),
       nearWords: await _loadNearWords(db, key, (dic?['frq'] as int?) ?? 0),

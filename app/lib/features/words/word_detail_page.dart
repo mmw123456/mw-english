@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
+import '../../app/widgets/box_badge.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/db/app_database.dart';
@@ -116,6 +117,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
         tag: d.tag,
         collins: d.collins,
         no: d.no,
+        box: d.box,
         isAdded: d.isAdded,
         starred: next,
         forms: d.forms,
@@ -381,6 +383,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
 
   Widget _head(WordDetail d) {
     final text = Theme.of(context).textTheme;
+    final box = d.box;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -425,6 +428,12 @@ class _WordDetailPageState extends State<WordDetailPage> {
             ],
             _SpeakButton(onTap: () => _speak(d.word)),
             const Spacer(),
+            // 箱位徽章（v0.7.7）：色点 + 墨字「箱 N」/「新词」，底色箱位色 15%。
+            // 只有 820 词表里的词才有箱位；自加词、词典词整块不出现。
+            if (box != null) ...[
+              BoxBadge(box: box),
+              const SizedBox(width: 6),
+            ],
             if (d.inWorkbook)
               _Tag(text: '#${d.no}'),
             if (d.isAdded) ...[

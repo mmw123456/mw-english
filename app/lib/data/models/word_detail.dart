@@ -16,6 +16,7 @@ class WordDetail {
     required this.tag,
     required this.collins,
     required this.no,
+    required this.box,
     required this.isAdded,
     required this.starred,
     required this.forms,
@@ -46,6 +47,12 @@ class WordDetail {
 
   /// 在单词本里的序号（1–820）。不在单词本里为 null。
   final int? no;
+
+  /// 当前 Leitner 箱位（v0.7.7）：0 = 新词，1–6 = 已学。
+  ///
+  /// **只有 820 词表里的词才有箱位**；自加词和纯词典词不进调度，这里为 null，
+  /// 详情页据此不显示箱位徽章 —— 给它们标「新词」会让人以为明天要考。
+  final int? box;
 
   /// 在 user_added_words 里（自加）。
   final bool isAdded;
