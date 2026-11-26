@@ -193,6 +193,12 @@ void main() {
     final widths = [
       for (var b = 0; b <= 6; b++) tester.getSize(segs[b]).width,
     ];
+    // 高度也得是 10：ColoredBox 没有固有高度，Row 不 stretch 时整段会被压成 0 高，
+    // 宽度全对但色带看不见。
+    for (var b = 0; b <= 6; b++) {
+      expect(tester.getSize(segs[b]).height, BoxBand.bandHeight,
+          reason: '第 $b 段必须有高度，不能是 0');
+    }
     expect(widths[1], BoxBand.stubWidth, reason: '箱 1 是 0 词，只留色标');
     expect(widths[5], BoxBand.stubWidth, reason: '箱 5 是 0 词，只留色标');
     expect(widths[0], greaterThan(widths[2]), reason: '700 词应比 50 词宽');

@@ -552,6 +552,7 @@ class WordRow extends StatelessWidget {
     required this.revealed,
     required this.onToggleMask,
     this.box = 0,
+    super.key,
   });
 
   final WordEntry entry;
@@ -647,6 +648,7 @@ class AddedRow extends StatelessWidget {
     required this.masked,
     required this.revealed,
     required this.onToggleMask,
+    super.key,
   });
 
   final DictEntry entry;

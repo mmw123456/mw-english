@@ -37,7 +37,10 @@ class BoxBand extends StatelessWidget {
           borderRadius: BorderRadius.circular(4),
           child: SizedBox(
             height: bandHeight,
+            // 必须 stretch：ColoredBox 没有固有高度，Row 默认 center 对齐时
+            // 每段会被压成 0 高 —— 宽度全对、色带整个看不见（v0.7.7 撞过）。
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var b = 0; b <= BoxColors.topBox; b++) ...[
                   if (b > 0) const SizedBox(width: gap),
