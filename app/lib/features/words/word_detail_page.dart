@@ -1,12 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/word_detail.dart';
 import '../../data/morphology/root_whitelist.dart';
 import '../../data/tts/speech.dart';
+
+/// 纸面卡：正文区块的容器（v0.7.0）。比纸亮一点 + 0.5px 描边，
+/// 不投影 —— 投影留给浮在纸上的玻璃控件。
+const BoxDecoration _paperCard = BoxDecoration(
+  color: AppColors.surface,
+  borderRadius: BorderRadius.all(Radius.circular(18)),
+  border: Border.fromBorderSide(
+    BorderSide(color: AppColors.divider, width: 0.5),
+  ),
+);
 
 /// 词条详情整页。
 ///
@@ -172,11 +183,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.background,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
         actions: [
           // 学习会话进来的这一次是「专门来看意思」的，不给遮盖开关：
           // 摆在那里只会让人误以为还能盖回去，实际那个开关是全局的。
@@ -189,7 +196,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
                     ? Icons.visibility_off_outlined
                     : Icons.visibility_outlined,
                 size: 20,
-                color: _masked ? AppColors.accent : AppColors.textSecondary,
+                color: _masked ? AppColors.textPrimary : AppColors.textSecondary,
               ),
             ),
         ],
@@ -388,13 +395,19 @@ class _WordDetailPageState extends State<WordDetailPage> {
                 ),
               ),
             ),
-            IconButton(
-              onPressed: _toggleStar,
-              tooltip: d.starred ? '取消星标' : '加星标',
-              icon: Icon(
-                d.starred ? Icons.star_rounded : Icons.star_outline_rounded,
-                color: d.starred ? AppColors.starred : AppColors.textTertiary,
-                size: 26,
+            // 星标是控件层 → 圆形玻璃（v0.7.0）。48 的点击区靠 padding 撑。
+            Tooltip(
+              message: d.starred ? '取消星标' : '加星标',
+              child: GlassSurface(
+                onTap: _toggleStar,
+                radius: 999,
+                blur: 0,
+                padding: const EdgeInsets.all(11),
+                child: Icon(
+                  d.starred ? Icons.star_rounded : Icons.star_outline_rounded,
+                  color: d.starred ? AppColors.starred : AppColors.textSecondary,
+                  size: 26,
+                ),
               ),
             ),
           ],
@@ -435,38 +448,43 @@ class _WordDetailPageState extends State<WordDetailPage> {
   }) {
     final text = Theme.of(context).textTheme;
     final masked = _maskedFor('m-$key');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: text.labelSmall?.copyWith(
-            color: AppColors.textTertiary,
-            letterSpacing: 1.2,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (masked)
-          _MaskedPlaceholder(onTap: () => _reveal('m-$key'))
-        else
-          GestureDetector(
-            onTap: _masked ? () => _reveal('m-$key') : null,
-            child: Text(
-              body,
-              style: text.bodyMedium?.copyWith(
-                height: 1.75,
-                color: dim ? AppColors.textTertiary : null,
-              ),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: _paperCard,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: text.labelSmall?.copyWith(
+              color: AppColors.textTertiary,
+              letterSpacing: 1.2,
             ),
           ),
-        if (note != null) ...[
           const SizedBox(height: 8),
-          Text(
-            note,
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-          ),
+          if (masked)
+            _MaskedPlaceholder(onTap: () => _reveal('m-$key'))
+          else
+            GestureDetector(
+              onTap: _masked ? () => _reveal('m-$key') : null,
+              child: Text(
+                body,
+                style: text.bodyMedium?.copyWith(
+                  height: 1.75,
+                  color: dim ? AppColors.textTertiary : null,
+                ),
+              ),
+            ),
+          if (note != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              note,
+              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 
@@ -502,19 +520,24 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: AppColors.textTertiary,
-                letterSpacing: 1.2,
-              ),
-        ),
-        const SizedBox(height: 10),
-        child,
-      ],
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: _paperCard,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: AppColors.textTertiary,
+                  letterSpacing: 1.2,
+                ),
+          ),
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
     );
   }
 }
@@ -532,7 +555,7 @@ class _Chip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: highlight ? AppColors.surfaceMuted : AppColors.surface,
+        color: highlight ? const Color(0x1F0B0C10) : AppColors.surfaceMuted,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: highlight ? AppColors.divider : Colors.transparent,
@@ -546,7 +569,7 @@ class _Chip extends StatelessWidget {
             label,
             style: text.bodyMedium?.copyWith(
               fontWeight: FontWeight.w700,
-              color: highlight ? AppColors.accent : AppColors.textPrimary,
+              color: AppColors.textPrimary,
             ),
           ),
           if (sub != null) ...[
@@ -593,28 +616,24 @@ class _SpeakButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return GlassSurface(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.volume_up_rounded, size: 15, color: AppColors.accent),
-            const SizedBox(width: 5),
-            Text(
-              '发音',
-              style: Theme.of(context)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: AppColors.accent),
-            ),
-          ],
-        ),
+      radius: 999,
+      blur: 0,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [
+          const Icon(Icons.volume_up_rounded,
+              size: 15, color: LiquidGlass.ink),
+          const SizedBox(width: 5),
+          Text(
+            '发音',
+            style: Theme.of(context)
+                .textTheme
+                .labelSmall
+                ?.copyWith(color: LiquidGlass.ink),
+          ),
+        ],
       ),
     );
   }
@@ -634,8 +653,8 @@ class _MaskedPlaceholder extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(10),
+          color: AppColors.surfaceMuted,
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: AppColors.divider, width: 0.5),
         ),
         child: Row(
@@ -758,20 +777,24 @@ class _WideButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final color = enabled ? LiquidGlass.ink : LiquidGlass.textDisabled;
+
     return SizedBox(
       width: double.infinity,
-      child: OutlinedButton.icon(
-        onPressed: enabled ? onTap : null,
-        icon: Icon(icon, size: 17),
-        label: Text(label),
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          foregroundColor: enabled ? AppColors.accent : AppColors.textTertiary,
-          side: BorderSide(
-            color: enabled ? AppColors.divider : Colors.transparent,
-            width: 0.8,
-          ),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: GlassSurface(
+        onTap: enabled ? onTap : null,
+        radius: 999,
+        blur: 0,
+        minHeight: 52,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 8),
+            Text(label, style: text.labelLarge?.copyWith(color: color)),
+          ],
         ),
       ),
     );

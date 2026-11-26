@@ -50,7 +50,7 @@ def version_checks():
     check("版本号 0.6.4+10", "version: 0.6.4+10" in pub)
 
 
-print('历史留档：v0.6.4 的断言已被后续版本推翻，参数判定见 check_glass_v069.py')
+print('历史留档：v0.6.4 的断言已被后续版本推翻，参数判定见 check_theme_v070.py')
 raise SystemExit(0)
 
 

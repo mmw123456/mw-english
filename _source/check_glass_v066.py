@@ -1,13 +1,13 @@
-"""v0.6.6 验收：单词框玻璃 + 答对直走 + 交互灵动。
+"""历史留档：v0.6.6 的验收脚本。
 
-四条主线：
-1. 视觉：单词框从不透明卡片换成玻璃，参数与选项玻璃同一套
-2. 流程：第一次答对直接下一张，只有「先错后对」才进详情
-3. 动效：弹簧参数、按压/高光/抖动/对勾/入场 stagger/触觉
-4. 影响面：lib/ 只动学习页、主题、答对去向纯函数；其余数据层与页面零改动
+**已失效，不再当门禁跑。** v0.7.0 把液态玻璃从「学习页预览」提成全局主题：
+- 文件 `liquid_glass_preview_theme.dart` 改名为 `liquid_glass.dart`
+- 预览专用主题类删掉，主题并进 `AppTheme.light`
+- 页面不再局部套 Theme，改过的行不再存在
 
-跑法：python _source/check_glass_v066.py
+当前参数见 check_theme_v070.py，本文件只留作过程记录。
 """
+
 
 import os
 import re
@@ -139,6 +139,10 @@ def scope_checks():
                   for p in changed))
     check("M3 预览主题保留未动",
           not any(p.endswith("study_preview_theme.dart") for p in changed))
+
+
+print('历史留档：v0.6.6 的断言已被 v0.7.0 的主题合并取代，参数判定见 check_theme_v070.py')
+raise SystemExit(0)
 
 
 def main():

@@ -4,12 +4,16 @@ import '../../features/profile/profile_page.dart';
 import '../../features/reading/reading_page.dart';
 import '../../features/study/study_page.dart';
 import '../../features/words/words_page.dart';
-import '../theme/app_colors.dart';
+import '../theme/liquid_glass.dart';
 
 /// 四个 Tab 的容器。
 ///
 /// 用 IndexedStack 保状态：切 Tab 不重建页面，学习进度不会被打断。
 /// 底部栏自定义，不用 NavigationBar —— 后者自带的高亮胶囊块和极简风格冲突。
+///
+/// v0.7.0：底部栏换成悬浮玻璃条。玻璃最该在的位置就是 Tab 栏 —— 它一直
+/// 压在页面内容上，背后有东西可弯。所以 `extendBody: true` 让内容从条子
+/// 底下穿过去（各页列表底部预留 96 的内边距，别被挡住）。
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -30,6 +34,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBody: true,
       body: IndexedStack(
         index: _index,
         children: const [
@@ -56,6 +61,10 @@ class _TabSpec {
   final IconData activeIcon;
 }
 
+/// 悬浮玻璃条：四周留 16 的边，底下留 10。
+///
+/// 条子本身是一块玻璃（28 圆角、1px 迎光亮边、`.20` 投影），图标和文字
+/// 都用墨；选中项在条子里再压一层 36% 白 tint，不另加颜色。
 class _BottomBar extends StatelessWidget {
   const _BottomBar({
     required this.index,
@@ -69,15 +78,15 @@ class _BottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AppColors.background,
-        border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
-      ),
-      child: SafeArea(
-        top: false,
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: GlassSurface(
+        radius: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        shadow: LiquidGlass.shadow,
         child: SizedBox(
-          height: 58,
+          height: 54,
           child: Row(
             children: [
               for (var i = 0; i < tabs.length; i++)
@@ -109,7 +118,8 @@ class _BottomBarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.textPrimary : AppColors.textTertiary;
+    // 图标和文字都用墨系：选中 = 纯墨 + 更深的 tint，未选中 = 墨 70%。
+    final color = selected ? LiquidGlass.ink : LiquidGlass.textSecondary;
 
     return Semantics(
       selected: selected,
@@ -117,34 +127,43 @@ class _BottomBarItem extends StatelessWidget {
       label: spec.label,
       child: InkResponse(
         onTap: onTap,
-        radius: 44,
+        radius: 36,
         containedInkWell: false,
         highlightShape: BoxShape.rectangle,
         splashColor: Colors.transparent,
         highlightColor: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              child: Icon(
-                selected ? spec.activeIcon : spec.icon,
-                key: ValueKey(selected),
-                size: 21,
-                color: color,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.white.withValues(alpha: LiquidGlass.tintSelected)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                child: Icon(
+                  selected ? spec.activeIcon : spec.icon,
+                  key: ValueKey(selected),
+                  size: 21,
+                  color: color,
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              spec.label,
-              style: TextStyle(
-                fontSize: 10.5,
-                height: 1,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                color: color,
+              const SizedBox(height: 3),
+              Text(
+                spec.label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  color: color,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

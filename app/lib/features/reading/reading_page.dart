@@ -16,7 +16,8 @@ class ReadingPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('阅读')),
       body: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        // 底部 96：Tab 栏浮在内容上。
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -45,6 +46,7 @@ class ReadingPage extends StatelessWidget {
               decoration: BoxDecoration(
                 color: AppColors.surface,
                 borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.divider, width: 0.5),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

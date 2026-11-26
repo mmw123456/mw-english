@@ -1,17 +1,21 @@
-"""v0.6.9 验收：玻璃洗干净（磨砂/白 tint 归零+氛围变浓+顶部胶囊条）。
+"""历史留档：v0.6.9 的验收脚本。
 
-四条主线：
-1. 玻璃参数：磨砂 0–2px、白 tint 0–2%，选中 36% / 点错粉 / 投影 .20 与 .28 不动
-2. 氛围：五色透明度 18%–25%、24s 慢漂移（20–30s 区间）、开「移除动画」时静止
-3. 对比：纸上正文 ≥4.5:1，且压在每支氛围色 25% 峰值上仍 ≥4.5:1
-4. 顶栏：悬浮胶囊（X + 进度 + 书本）+ 2px 进度线 + 两颗标签胶囊；行为一行不动
+**已失效，不再当门禁跑。** v0.7.0 把液态玻璃从「学习页预览」提成全局主题：
+- 文件 `liquid_glass_preview_theme.dart` 改名为 `liquid_glass.dart`
+- 预览专用主题类删掉，主题并进 `AppTheme.light`
+- 页面不再局部套 Theme，改过的行不再存在
 
-跑法：python _source/check_glass_v069.py
+当前参数见 check_theme_v070.py，本文件只留作过程记录。
 """
+
 
 import os
 import re
 import subprocess
+
+print('历史留档：v0.6.9 的断言已被 v0.7.0 的主题合并取代，参数判定见 check_theme_v070.py')
+raise SystemExit(0)
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "c1f7e90"  # v0.6.8 提交

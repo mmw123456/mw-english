@@ -3,22 +3,19 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'app_theme.dart';
-
-/// **只给学习卡片页**用的液态玻璃主题。
+/// 全 App 共用的液态玻璃语言（v0.7.0 起，不再是「预览」）。
 ///
 /// 风格来源 guanmo-ai/design-style 的 014 液态玻璃。规则按原文落实：
-/// - 玻璃本身没有颜色：只有极淡白 tint（4%–6%）、迎光侧 1px 亮边、投影；
+/// - 玻璃本身没有颜色：只有极淡白 tint（0–2%）、迎光侧 1px 亮边、投影；
 /// - 亮边方向固定左上（-37°），不是整圈描边 —— 整圈白边就是 2020 年的毛玻璃；
 /// - 背景亮时字用墨（规则 05）：纸底 #F3F2EE 上正文用 #0B0C10。
 ///
-/// v0.6.8：底色从墨换成风格自带的纸 #F3F2EE，字色跟着底走。
-///
-/// v0.6.9：按 Apple Clear 玻璃的做法把玻璃「洗干净」——
-/// - 磨砂 6px → 1.5px、白 tint 5% → 2%，整块不再上底色；
-/// - 玻璃感交给 1px 迎光亮边 + 投影（.20 / 选中 .28）+ 背后的氛围色；
-/// - 氛围五色 9%–12% → 18%–25%，并缓慢漂移（24s 一个来回）；
-/// - 次要字从 #6B6E78 换成墨 70%：氛围一浓，原来的灰压在蓝斑上只有 3.1:1。
+/// 版本轨迹：
+/// - v0.6.8 底色从墨换成风格自带的纸 #F3F2EE，字色跟着底走；
+/// - v0.6.9 按 Apple Clear 玻璃的做法把玻璃「洗干净」：磨砂 6 → 1.5px、
+///   白 tint 5% → 2%，存在感交给亮边 + 投影 + 背后的氛围色；
+/// - v0.7.0 这套语言从「只给学习卡片页」提成全局：玻璃只用在控件层
+///   （按钮、胶囊、Tab 栏、单词框），正文卡片仍是纸面色块。
 ///
 /// **诚实标注：这是近似效果，不是真折射。**
 /// 半透明 + 背景模糊 + 方向性高光 + 投影 + 少量磨砂，能让人看出「玻璃压在
@@ -118,133 +115,6 @@ class LiquidGlass {
 
   /// 按压时缩到的比例（规范 0.95–0.97）。
   static const double pressScale = 0.96;
-}
-
-class LiquidGlassPreviewTheme {
-  const LiquidGlassPreviewTheme._();
-
-  static final ThemeData theme = _build();
-
-  static ThemeData _build() {
-    return ThemeData(
-      useMaterial3: true,
-      // 纸底是浅色，主题也跟着切到 light —— 否则系统控件（进度条、
-      // 涟漪、图标默认色）会按深色算，落到纸上全是白字。
-      brightness: Brightness.light,
-      fontFamily: AppTheme.fontFamily,
-      // 玻璃没有颜色，所以不给配色系统挑种子：直接给墨字 + 纸底，
-      // 避免 fromSeed 又生成一支跟风格无关的彩色。
-      colorScheme: const ColorScheme.light(
-        primary: LiquidGlass.ink,
-        onPrimary: LiquidGlass.paper,
-        secondary: LiquidGlass.ink,
-        onSecondary: LiquidGlass.paper,
-        surface: LiquidGlass.paper,
-        onSurface: LiquidGlass.ink,
-        onSurfaceVariant: LiquidGlass.textSecondary,
-        error: LiquidGlass.wrongPink,
-        onError: LiquidGlass.paper,
-      ),
-      scaffoldBackgroundColor: LiquidGlass.paper,
-      textTheme: _textTheme(),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: LiquidGlass.paper,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        // 返回 X、书本图标走这里。
-        foregroundColor: LiquidGlass.ink,
-        // 顶栏「1 / 31」：墨色，16 / 700。
-        titleTextStyle: TextStyle(
-          fontFamily: AppTheme.fontFamily,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-          color: LiquidGlass.ink,
-        ),
-      ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: LiquidGlass.ink,
-        // 墨 12%：纸上的进度轨道，够看得见又不抢顶栏。
-        linearTrackColor: Color(0x1F0B0C10),
-      ),
-      // 提示条仍走墨底纸字：它浮在纸面上，深色块反而更清楚。
-      snackBarTheme: const SnackBarThemeData(
-        backgroundColor: LiquidGlass.ink,
-        contentTextStyle: TextStyle(
-          color: LiquidGlass.paper,
-          fontFamily: AppTheme.fontFamily,
-          fontSize: 14,
-        ),
-      ),
-    );
-  }
-
-  /// 字阶按风格规则：压在玻璃上的中文一律 700、最小 16px。
-  /// 细字压在高光边缘会碎，这条比「好看」优先。
-  static TextTheme _textTheme() {
-    return const TextTheme(
-      // 英文单词不是中文，可以放大，但 36 足够；再大就把音标挤下去了。
-      // 纸底上压字的颜色是墨，不是白。
-      displaySmall: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 36,
-        height: 1.15,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.5,
-        color: LiquidGlass.textPrimary,
-      ),
-      headlineSmall: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 24,
-        height: 1.3,
-        fontWeight: FontWeight.w700,
-        color: LiquidGlass.textPrimary,
-      ),
-      // 四个选项的释义：16 / 700，正是规则里点名的那条。
-      titleMedium: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 16,
-        height: 1.45,
-        fontWeight: FontWeight.w700,
-        color: LiquidGlass.textPrimary,
-      ),
-      bodyLarge: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 16,
-        height: 1.4,
-        fontWeight: FontWeight.w500,
-        color: LiquidGlass.textSecondary,
-      ),
-      bodyMedium: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 16,
-        height: 1.4,
-        fontWeight: FontWeight.w500,
-        color: LiquidGlass.textPrimary,
-      ),
-      // 「不认识」等玻璃上的按钮字。
-      labelLarge: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 16,
-        height: 1.25,
-        fontWeight: FontWeight.w700,
-        color: LiquidGlass.textPrimary,
-      ),
-      labelMedium: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 14,
-        height: 1.3,
-        fontWeight: FontWeight.w600,
-        color: LiquidGlass.textSecondary,
-      ),
-      labelSmall: TextStyle(
-        fontFamily: AppTheme.fontFamily,
-        fontSize: 12,
-        height: 1.3,
-        fontWeight: FontWeight.w600,
-        color: LiquidGlass.textSecondary,
-      ),
-    );
-  }
 }
 
 /// 页面底的氛围层：纸底 + 五团彩色光，缓慢漂移。

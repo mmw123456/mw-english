@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_defaults.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import 'study_session_page.dart';
@@ -86,7 +87,8 @@ class _StudyPageState extends State<StudyPage> {
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          // 底部 96：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
           children: [
             _TodayCard(stats: _stats, loading: _loading),
             if (_stats.reduced) ...[
@@ -94,20 +96,22 @@ class _StudyPageState extends State<StudyPage> {
               _LapseNotice(stats: _stats),
             ],
             const SizedBox(height: 20),
-            FilledButton(
-              onPressed: _loading ? null : () => _start(onlyReview: false),
-              child: const Text('开始学习'),
+            // 两个主按钮都是玻璃胶囊（v0.7.0）。主操作靠 tint 更深一档区分，
+            // 不另加颜色。
+            _GlassButton(
+              label: '开始学习',
+              tint: 0.10,
+              onTap: _loading ? null : () => _start(onlyReview: false),
             ),
             const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: _loading || _stats.dueReview == 0
+            _GlassButton(
+              label: _stats.dueReview == 0
+                  ? '没有待复习'
+                  : '只复习待复习 ${_stats.dueReview} 词',
+              tint: LiquidGlass.tint,
+              onTap: _loading || _stats.dueReview == 0
                   ? null
                   : () => _start(onlyReview: true),
-              child: Text(
-                _stats.dueReview == 0
-                    ? '没有待复习'
-                    : '只复习待复习 ${_stats.dueReview} 词',
-              ),
             ),
             const SizedBox(height: 32),
             _StatsRow(
@@ -302,7 +306,8 @@ class _StatBlock extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -346,6 +351,49 @@ class _RuleNote extends StatelessWidget {
             height: 1.7,
             color: AppColors.textSecondary,
           ),
+    );
+  }
+}
+
+/// 全宽玻璃胶囊按钮（v0.7.0）。
+///
+/// 玻璃只做控件层：0 磨砂（胶囊上 1px 模糊也看不出来，省一层 saveLayer）、
+/// 999 圆角、`.20` 投影。主操作把白 tint 提到 10%，跟次要操作拉开一档，
+/// 不引第二个颜色。
+class _GlassButton extends StatelessWidget {
+  const _GlassButton({
+    required this.label,
+    required this.onTap,
+    required this.tint,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final double tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final text = Theme.of(context).textTheme;
+
+    return SizedBox(
+      width: double.infinity,
+      child: GlassSurface(
+        onTap: onTap,
+        radius: 999,
+        blur: 0,
+        tintAlpha: tint,
+        minHeight: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Center(
+          child: Text(
+            label,
+            style: text.labelLarge?.copyWith(
+              color: enabled ? LiquidGlass.ink : LiquidGlass.textDisabled,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

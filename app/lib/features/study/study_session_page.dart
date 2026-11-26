@@ -5,7 +5,7 @@ import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/theme/liquid_glass_preview_theme.dart';
+import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
@@ -25,9 +25,9 @@ import '../words/word_detail_page.dart';
 /// - **第一次就答对 → 直接下一张**（新词也一样）；只有先点错再选对才进详情
 /// - 「不认识」（v0.6.2）：按首次答错记，直接进详情整页；已记过错的卡只跳详情
 ///
-/// 主题（v0.6.4 起）：整页套 [LiquidGlassPreviewTheme.theme]，只有这一屏走
-/// 液态玻璃。v0.6.6 起单词框也换成玻璃（中间平坦、只弯边缘），行为不变。
-/// v0.6.8 起底色换成纸 #F3F2EE，字色跟着底走。
+/// 主题（v0.7.0 起）：纸底玻璃已经是全局主题 AppTheme.light，这一页不再
+/// 自己套 Theme。v0.6.6 起单词框也是玻璃（中间平坦、只弯边缘），行为不变。
+/// 氛围层只留在这一屏 —— 列表页的背景有颜色会干扰阅读。
 ///
 /// 顶栏（v0.6.9）：撤掉 AppBar，换成一根悬浮玻璃胶囊 —— X、进度数字、
 /// 书本图标都在里面，下面一根 2px 进度线；状态与箱数各一颗小标签胶囊。
@@ -41,10 +41,8 @@ class StudySessionPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Theme(
-      data: LiquidGlassPreviewTheme.theme,
-      child: _StudySessionView(onlyReview: onlyReview),
-    );
+    // 主题已提到全局（v0.7.0），这一页不再局部覆盖。
+    return _StudySessionView(onlyReview: onlyReview);
   }
 }
 

@@ -53,7 +53,7 @@ void main() {
   testWidgets('详情页在无数据库时走错误态，不白屏', (WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.dark,
+        theme: AppTheme.light,
         home: const WordDetailPage(wordKey: 'transmit'),
       ),
     );

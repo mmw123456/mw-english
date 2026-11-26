@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mw_english/app/theme/app_colors.dart';
 import 'package:mw_english/app/theme/app_theme.dart';
-import 'package:mw_english/app/theme/liquid_glass_preview_theme.dart';
+import 'package:mw_english/app/theme/liquid_glass.dart';
 import 'package:mw_english/data/models/study_card.dart';
 import 'package:mw_english/features/study/study_session_page.dart';
 
@@ -17,9 +17,10 @@ import 'package:mw_english/features/study/study_session_page.dart';
 /// - 选中 36% 白 tint + 投影加深（.28），点错用 #FF2E7E，投影常态 .20
 /// - 纸上 / 彩色氛围上的正文对比 ≥4.5:1（按最差叠色算）
 /// - 顶部是一条悬浮胶囊（X + 进度 + 书本），下面 2px 进度线
-/// - 学习页读到纸底玻璃主题，外壳仍是深色旧主题
+/// - v0.7.0 起纸底玻璃提成全局主题，学习页不再局部覆盖
 void main() {
-  final theme = LiquidGlassPreviewTheme.theme;
+  // v0.7.0 起纸底玻璃就是全局主题，不再有预览专用的一套。
+  final theme = AppTheme.light;
 
   // v0.6.6 单词框玻璃用例
   wordCardTests();
@@ -297,8 +298,10 @@ void main() {
     expect(channel(140, 126, 0), lessThan(250), reason: '形状外应当有投影');
   });
 
-  testWidgets('学习页读到浅色纸底玻璃主题（局部覆盖生效）', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: StudySessionPage()));
+  testWidgets('学习页读到浅色纸底玻璃主题（全局主题生效）', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.light, home: const StudySessionPage()),
+    );
     // 不 pumpAndSettle：加载圈与氛围漂移都是无限动画。等数据层报错即可。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -317,11 +320,11 @@ void main() {
     expect(find.byType(StudyProgressLine), findsOneWidget);
   });
 
-  testWidgets('外壳仍是深色旧主题（没有被全局替换）', (tester) async {
+  testWidgets('全局主题就是纸底玻璃，深色主题已作废', (tester) async {
     late ThemeData shellTheme;
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.dark,
+        theme: AppTheme.light,
         home: Builder(
           builder: (context) {
             shellTheme = Theme.of(context);
@@ -330,9 +333,12 @@ void main() {
         ),
       ),
     );
-    expect(shellTheme.scaffoldBackgroundColor, AppColors.background);
-    expect(shellTheme.colorScheme.primary, AppColors.accent);
-    expect(shellTheme.colorScheme.brightness, Brightness.dark);
+    expect(shellTheme.scaffoldBackgroundColor, LiquidGlass.paper);
+    expect(shellTheme.colorScheme.brightness, Brightness.light,
+        reason: '深色主题作废，全局只剩浅色一套');
+    // 旧的深色底、深色面不许再出现在调色板里。
+    expect(AppColors.background.computeLuminance(), greaterThan(0.8));
+    expect(AppColors.surface.computeLuminance(), greaterThan(0.8));
   });
 }
 
@@ -381,7 +387,7 @@ void wordCardTests() {
   testWidgets('单词框是玻璃（两层：正文 + 发音），不是不透明卡片', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: LiquidGlassPreviewTheme.theme,
+        theme: AppTheme.light,
         home: const Scaffold(body: StudyWordCard(card: card)),
       ),
     );
@@ -400,7 +406,7 @@ void wordCardTests() {
   testWidgets('单词 36pt、音标小字，字体仍是 NotoSansSC', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: LiquidGlassPreviewTheme.theme,
+        theme: AppTheme.light,
         home: const Scaffold(body: StudyWordCard(card: card)),
       ),
     );

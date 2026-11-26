@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/word_dao.dart';
@@ -212,7 +213,7 @@ class _WordsPageState extends State<WordsPage> {
             icon: Icon(
               _masked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
               size: 20,
-              color: _masked ? AppColors.accent : AppColors.textSecondary,
+              color: _masked ? AppColors.textPrimary : AppColors.textSecondary,
             ),
           ),
         ],
@@ -269,7 +270,8 @@ class _WordsPageState extends State<WordsPage> {
     final addedOffset = addedFirst ? 0 : myWords.length;
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      // 底部 96：Tab 栏浮在内容上，最后一行别被挡住。
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
       itemCount: myWords.length + _addedWords.length + 1,
       itemBuilder: (context, i) {
         if (i == 0) return _header();
@@ -362,7 +364,7 @@ class _WordsPageState extends State<WordsPage> {
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
       children: [
         if (_hitMy.isNotEmpty) ...[
           _GroupLabel('我的词表 · ${_hitMy.length}'),
@@ -420,13 +422,11 @@ class _SearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.divider, width: 0.5),
-      ),
+    // 搜索框是控件层 → 玻璃胶囊（v0.7.0）。列表行仍压纸、不上玻璃。
+    return GlassSurface(
+      radius: 999,
+      blur: 0,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
           const Icon(Icons.search, size: 18, color: AppColors.textTertiary),
@@ -435,7 +435,7 @@ class _SearchField extends StatelessWidget {
             child: TextField(
               controller: controller,
               onChanged: onChanged,
-              cursorColor: AppColors.accent,
+              cursorColor: LiquidGlass.ink,
               style: text.bodyMedium,
               decoration: InputDecoration(
                 isDense: true,
@@ -870,6 +870,7 @@ class _LibCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

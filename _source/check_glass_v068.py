@@ -1,18 +1,21 @@
-"""v0.6.8 验收：学习卡片页换浅色纸底，仍是液态玻璃。
+"""历史留档：v0.6.8 的验收脚本。
 
-三条主线：
-1. 底色与字色：纸 #F3F2EE + 墨 #0B0C10，次要字墨系，对比度达标
-2. 玻璃参数：白 tint / 迎光 1px 亮边 / 0 10 32 / .20 投影，选中加深
-   （v0.6.9 把 tint 从 4–6% 收到 2%、次要字从 #6B6E78 换成墨 70%，
-    本文件这两条断言随之放宽；具体值以 check_glass_v069.py 为准）
-3. 影响面与行为：只改学习页 + 玻璃主题；2×2 / 500ms / 点错留卡 / 不认识 / 弹簧全在
+**已失效，不再当门禁跑。** v0.7.0 把液态玻璃从「学习页预览」提成全局主题：
+- 文件 `liquid_glass_preview_theme.dart` 改名为 `liquid_glass.dart`
+- 预览专用主题类删掉，主题并进 `AppTheme.light`
+- 页面不再局部套 Theme，改过的行不再存在
 
-跑法：python _source/check_glass_v068.py
+当前参数见 check_theme_v070.py，本文件只留作过程记录。
 """
+
 
 import os
 import re
 import subprocess
+
+print('历史留档：v0.6.8 的断言已被 v0.7.0 的主题合并取代，参数判定见 check_theme_v070.py')
+raise SystemExit(0)
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = "a9a10b6"  # v0.6.7 提交

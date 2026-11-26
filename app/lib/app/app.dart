@@ -11,7 +11,7 @@ class MwEnglishApp extends StatelessWidget {
     return MaterialApp(
       title: 'MW English',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark,
+      theme: AppTheme.light,
       home: const HomeShell(),
     );
   }
