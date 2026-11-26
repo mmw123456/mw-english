@@ -69,7 +69,10 @@ class TodayCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('今日新词', style: text.labelMedium),
+              // T4 次要：400 / 墨 62%（v0.7.9，与「目标 N 词」同一档）。
+              Text('今日新词',
+                  style: text.labelMedium
+                      ?.copyWith(color: AppColors.textTertiary)),
               Text('目标 $target 词', style: text.labelSmall),
             ],
           ),

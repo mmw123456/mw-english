@@ -359,9 +359,11 @@ class _WordsPageState extends State<WordsPage>
         const SizedBox(height: 20),
         Row(
           children: [
+            // T2 区块标题：700 / 墨 62%（v0.7.9）。
             Text(
               '词表',
               style: text.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
                 letterSpacing: 1.2,
                 color: AppColors.textTertiary,
               ),
@@ -857,6 +859,7 @@ class _GroupLabel extends StatelessWidget {
       child: Text(
         text,
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
               letterSpacing: 1.2,
               color: AppColors.textTertiary,
             ),

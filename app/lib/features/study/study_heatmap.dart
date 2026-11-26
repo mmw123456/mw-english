@@ -210,7 +210,8 @@ class _StudyHeatmapState extends State<StudyHeatmap> {
           Text(
             _caption,
             key: const ValueKey('heatmap-caption'),
-            style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
+            // T4 次要：400 / 墨 62%（v0.7.9）。
+            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
           ),
         ],
       ),

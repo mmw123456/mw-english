@@ -99,7 +99,7 @@ class _LegendItem extends StatelessWidget {
           style: AppTheme.numeric(
             text.labelSmall?.copyWith(
               fontSize: 11,
-              color: AppColors.textSecondary,
+              color: AppColors.textTertiary,
             ),
           ),
         ),

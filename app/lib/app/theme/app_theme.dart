@@ -169,6 +169,12 @@ class AppTheme {
 
   /// 全 App 一套字阶。
   ///
+  /// v0.7.9 字重四档（包里只有 400 / 700，中间档一律不许写）：
+  /// - T1 主角数字：700（环内数字、今日新词、三格统计）
+  /// - T2 标题：700（区块标题、单词、按钮文字）
+  /// - T3 正文：400 / 墨 70%（释义、说明文字、状态行）
+  /// - T4 次要：400 / 墨 62%（时间、备注、计数小字、/N）
+  ///
   /// 玻璃上的中文 700、最小 16px 这条规则还在（学习页选项、按钮），
   /// 其余页面按信息层级给：正文墨、说明墨 70%、序号墨 62%。
   static TextTheme _textTheme(TextTheme base) {
@@ -201,13 +207,16 @@ class AppTheme {
       // 四个选项的释义：16 / 700，正是风格规则点名的那条。
       titleMedium: style(16, FontWeight.w700, height: 1.45),
       titleSmall: style(14, FontWeight.w700, height: 1.4),
+      // T3 正文（释义、说明文字、状态行）：400。
+      // v0.7.9 从 500 降到 400 —— 包里只有 Regular 400 / Bold 700 两个字重，
+      // 500 会被字体回退成 400，写它等于白写，还让人误以为有中间档。
       bodyLarge: style(
         16,
-        FontWeight.w500,
+        FontWeight.w400,
         height: 1.4,
         color: LiquidGlass.textSecondary,
       ),
-      bodyMedium: style(16, FontWeight.w500, height: 1.45),
+      bodyMedium: style(16, FontWeight.w400, height: 1.45),
       // 列表里的释义、说明文字：13 起步，压在纸上是 7.08:1。
       bodySmall: style(
         13,
@@ -215,17 +224,19 @@ class AppTheme {
         height: 1.55,
         color: LiquidGlass.textSecondary,
       ),
-      // 玻璃上的按钮字 / 胶囊标签。
+      // T2 玻璃上的按钮字 / 胶囊标签：700。
       labelLarge: style(16, FontWeight.w700, height: 1.25),
+      // T4 次要（时间、备注、计数小字、/N）：400。默认色仍是墨 70%，
+      // 真正的次要处逐个降到墨 62%；少数当区块标题用的地方单独补 700。
       labelMedium: style(
         13,
-        FontWeight.w600,
+        FontWeight.w400,
         height: 1.3,
         color: LiquidGlass.textSecondary,
       ),
       labelSmall: style(
         12,
-        FontWeight.w600,
+        FontWeight.w400,
         height: 1.3,
         color: AppColors.textTertiary,
       ),

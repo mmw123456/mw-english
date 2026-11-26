@@ -107,7 +107,11 @@ class _StudyPageState extends State<StudyPage>
                 _loading
                     ? '　'
                     : (_dayNumber == 0 ? '未开始' : '第 $_dayNumber 天'),
-                style: Theme.of(context).textTheme.labelMedium,
+                // T4 次要：400 / 墨 62%（v0.7.9）。
+                style: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(color: AppColors.textTertiary),
               ),
             ),
           ),
@@ -408,8 +412,10 @@ class ReviewLink extends StatelessWidget {
         ),
         child: Text(
           label,
+          // T2 按钮文字：700（v0.7.9）。它仍是次入口 —— 靠 16pt / 墨 70%
+          // 跟 18pt 墨色的主按钮拉开，不靠降字重。
           style: text.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w700,
             color: enabled ? AppColors.textSecondary : LiquidGlass.textDisabled,
           ),
         ),

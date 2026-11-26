@@ -467,7 +467,9 @@ class _WordDetailPageState extends State<WordDetailPage> {
         children: [
           Text(
             label,
+            // T2 区块标题：700 / 墨 62%（v0.7.9）。
             style: text.labelSmall?.copyWith(
+              fontWeight: FontWeight.w700,
               color: AppColors.textTertiary,
               letterSpacing: 1.2,
             ),
@@ -539,7 +541,9 @@ class _Section extends StatelessWidget {
         children: [
           Text(
             title,
+            // T2 区块标题：700 / 墨 62%（v0.7.9）。
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
                   color: AppColors.textTertiary,
                   letterSpacing: 1.2,
                 ),
@@ -610,10 +614,11 @@ class _Tag extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: Theme.of(context)
-            .textTheme
-            .labelSmall
-            ?.copyWith(color: AppColors.textSecondary, fontSize: 10),
+        // T4 次要：400 / 墨 62%（v0.7.9）。
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: AppColors.textTertiary,
+              fontSize: 10,
+            ),
       ),
     );
   }
@@ -638,10 +643,11 @@ class _SpeakButton extends StatelessWidget {
           const SizedBox(width: 5),
           Text(
             '发音',
-            style: Theme.of(context)
-                .textTheme
-                .labelSmall
-                ?.copyWith(color: LiquidGlass.ink),
+            // T2 按钮文字：700（v0.7.9）。
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: LiquidGlass.ink,
+                ),
           ),
         ],
       ),

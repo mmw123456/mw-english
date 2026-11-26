@@ -5,6 +5,7 @@ import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
 import '../../data/dao/study_dao.dart';
@@ -839,8 +840,8 @@ class StudyTagPill extends StatelessWidget {
           )
         : text.labelSmall?.copyWith(
             fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: LiquidGlass.textSecondary,
+            fontWeight: FontWeight.w400,
+            color: AppColors.textTertiary,
           );
 
     return GlassSurface(

@@ -51,9 +51,11 @@ class BoxBadge extends StatelessWidget {
           const SizedBox(width: 5),
           Text(
             boxLabel(box),
+            // T4 次要：400（v0.7.9）。颜色仍用墨 —— 徽章压在 15% 箱色底上，
+            // 墨 62% 会糊；决策 96 的「徽章文字一律墨色」优先。
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   fontSize: 11,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w400,
                   color: LiquidGlass.ink,
                 ),
           ),

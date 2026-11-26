@@ -12,7 +12,7 @@ import '../../app/theme/liquid_glass.dart';
 /// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.7.8 (2023)';
+  const base = '0.7.9 (2024)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }
@@ -146,6 +146,7 @@ class _GroupLabel extends StatelessWidget {
       child: Text(
         text,
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
               letterSpacing: 1.2,
               color: AppColors.textTertiary,
             ),
