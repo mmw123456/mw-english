@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 
 import '../../app/app_defaults.dart';
@@ -58,6 +59,21 @@ class TodayStats {
   );
 }
 
+/// 某一天的学习量。首页热力图的一格就是一条。
+///
+/// [newWords] 与 [reviews] 都是**去重后的完成词数**（答对才算），
+/// 不是作答次数 —— 当日重测、先错后对都不会把数字抬高。
+class DayTotal {
+  const DayTotal({required this.newWords, required this.reviews});
+
+  final int newWords;
+  final int reviews;
+
+  int get total => newWords + reviews;
+
+  static const DayTotal empty = DayTotal(newWords: 0, reviews: 0);
+}
+
 /// 学习记录的读写 + 会话装配。
 ///
 /// 调度规则本身在 [Leitner] 里（纯函数，可单测），这里只负责
@@ -65,6 +81,13 @@ class TodayStats {
 /// 中途杀进程不会出现「箱位变了但流水没记」的错账。
 class StudyDao {
   const StudyDao();
+
+  /// 按天日志的写入策略：只插入、不覆盖。
+  ///
+  /// 换成 replace / update 就等于「今天学过的词后来再答一次会改写那条记录」，
+  /// 而热力图与连续天数都要求旧数据一动不动。抽成常量是为了让门禁脚本
+  /// 和测试能直接断言这个策略，而不是去猜实现。
+  static const ConflictAlgorithm dayStatConflict = ConflictAlgorithm.ignore;
 
   /// 今天的起止时间戳（本地时区 00:00 到次日 00:00）。
   static ({int from, int to}) todayRange([DateTime? now]) {
@@ -227,6 +250,70 @@ class StudyDao {
 
   static String _two(int v) => v < 10 ? '0$v' : '$v';
 
+  /// 本地日期键 `yyyy-MM-dd`。按天日志与热力图共用这一个格式。
+  static String dayKey(DateTime d) =>
+      '${d.year}-${_two(d.month)}-${_two(d.day)}';
+
+  /// 按天聚合的完成量，只返回有记录的天。
+  ///
+  /// [from] / [to] 按自然日闭区间比较（内部转成 `yyyy-MM-dd` 字符串，
+  /// 字典序即时间序，SQLite 直接比字符串）。
+  Future<Map<String, DayTotal>> dailyTotals({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final db = await AppDatabase.open();
+    final rows = await db.rawQuery(
+      'SELECT day, kind, COUNT(*) AS c FROM daily_stat '
+      'WHERE day >= ? AND day <= ? GROUP BY day, kind',
+      [dayKey(from), dayKey(to)],
+    );
+    final out = <String, DayTotal>{};
+    for (final r in rows) {
+      final day = r['day'] as String;
+      final count = (r['c'] as int?) ?? 0;
+      final prev = out[day] ?? DayTotal.empty;
+      out[day] = (r['kind'] as int?) == 0
+          ? DayTotal(newWords: prev.newWords + count, reviews: prev.reviews)
+          : DayTotal(newWords: prev.newWords, reviews: prev.reviews + count);
+    }
+    return out;
+  }
+
+  /// 连续有学习记录的天数。
+  ///
+  /// 今天还没学时从昨天往回数（今天只是还没开始，不算断），
+  /// 往前遇到第一个空天就停。没有 `daily_stat` 记录时返回 0 ——
+  /// v0.7.4 之前的学习不回填，所以升级第一天这里是 0，这是刻意的。
+  Future<int> studyStreak({DateTime? now}) async {
+    final db = await AppDatabase.open();
+    final rows = await db.rawQuery('SELECT DISTINCT day FROM daily_stat');
+    return streakFrom(
+      rows.map((r) => r['day'] as String).toSet(),
+      now ?? DateTime.now(),
+    );
+  }
+
+  /// [studyStreak] 的算法本体（纯函数，好单测）。
+  ///
+  /// [days] 是有记录的日期键集合。今天没记录就从昨天往回数。
+  @visibleForTesting
+  static int streakFrom(Set<String> days, DateTime now) {
+    if (days.isEmpty) return 0;
+
+    var cursor = DateTime(now.year, now.month, now.day);
+    if (!days.contains(dayKey(cursor))) {
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+    }
+    var streak = 0;
+    // 用 DateTime(y, m, d-1) 递减，不用 Duration(days: 1)：后者跨夏令时会偏一小时。
+    while (days.contains(dayKey(cursor))) {
+      streak++;
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
+    }
+    return streak;
+  }
+
   /// 装配一次学习会话。
   ///
   /// 顺序：到期复习（含今日重测）→ 新词，按「复习为主、新词穿插」交错。
@@ -349,6 +436,7 @@ class StudyDao {
     final db = await AppDatabase.open();
     final n = now ?? DateTime.now();
     final nowMs = n.millisecondsSinceEpoch;
+    final range = todayRange(n);
 
     return db.transaction((txn) async {
       final rows = await txn.query(
@@ -419,6 +507,28 @@ class StudyDao {
         'correct': correct ? 1 : 0,
         'question_type': 'choice',
       });
+
+      // 按天完成日志（v0.7.4）。规则三条：
+      // 1. 答对才算「完成一个词」——答错落库只动 Leitner，不进热力图。
+      // 2. 主键 (day, word_key) 去重：当天重测、先错后对都只算一次。
+      // 3. 新词 / 复习按「这个词第一次被学是哪天」判：首次学习（row 为空
+      //    或还没 started）以及 first_seen_at 落在今天，都记作新词。
+      // 用 insert + ignore，绝不 update：已记下的天不许被后来的作答改写。
+      if (correct) {
+        final firstSeen = (row?['first_seen_at'] as int?) ?? nowMs;
+        final isNewToday =
+            !started || (firstSeen >= range.from && firstSeen < range.to);
+        await txn.insert(
+          'daily_stat',
+          {
+            'day': dayKey(n),
+            'word_key': card.wordKey,
+            'kind': isNewToday ? 0 : 1,
+            'at': nowMs,
+          },
+          conflictAlgorithm: dayStatConflict,
+        );
+      }
 
       return AnswerResult(
         box: outcome.box,

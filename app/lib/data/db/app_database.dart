@@ -33,7 +33,8 @@ class AppDatabase {
   ///
   /// 2 = 增加 `synonyms`、`user_added_words`（v0.4.0）。
   /// 3 = `study_record` 增加 `started` / `retest` / `peak_box`（v0.5.0）。
-  static const int _schemaVersion = 3;
+  /// 4 = 增加 `daily_stat` 按天完成日志（v0.7.4，热力图用）。
+  static const int _schemaVersion = 4;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -157,6 +158,23 @@ class AppDatabase {
       CREATE TABLE IF NOT EXISTS settings(
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      )
+    ''');
+
+    // 按天完成日志（v0.7.4）：首页热力图与「连续 N 天」读它。
+    //
+    // 主键 (day, word_key) 保证「一天一个词只算一次完成」—— 当日重测、
+    // 先错后对都不会把数字抬高。kind：0 = 新词，1 = 复习。
+    //
+    // 只从 v0.7.4 起攒，不回填历史：`study_log` 虽有作答流水，但推不出
+    // 当时那条是「新词」还是「复习」，回填出来的是另一个口径。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS daily_stat(
+        day      TEXT NOT NULL,
+        word_key TEXT NOT NULL,
+        kind     INTEGER NOT NULL DEFAULT 1,
+        at       INTEGER NOT NULL,
+        PRIMARY KEY(day, word_key)
       )
     ''');
 

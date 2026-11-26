@@ -1,12 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/app_defaults.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
+import 'study_heatmap.dart';
 import 'study_session_page.dart';
+import 'today_card.dart';
 
 /// 学习页。
 ///
@@ -27,6 +28,11 @@ class _StudyPageState extends State<StudyPage>
   TodayStats _stats = TodayStats.empty;
   int _myCount = 0;
   int _dayNumber = 0;
+
+  /// 按天完成量（热力图用）。key 是 `yyyy-MM-dd`，只含 v0.7.4 之后的天。
+  Map<String, DayTotal> _dayTotals = const {};
+  int _streak = 0;
+
   bool _loading = true;
 
   /// 划走再划回来不重建（v0.7.3）：进度、滚动位置、上一次读到的数字都在。
@@ -42,16 +48,25 @@ class _StudyPageState extends State<StudyPage>
 
   Future<void> _load() async {
     try {
+      // 热力图 12 周最多回到「本周周一 - 11 周」，即今天 - 83 天；
+      // 取 90 天窗口兜住跨月跨年的边角。
+      final now = DateTime.now();
+      final from = DateTime(now.year, now.month, now.day - 90);
+
       final results = await Future.wait([
         _studyDao.todayStats(),
         _wordDao.countMyWords(),
         _studyDao.studyDayNumber(),
+        _studyDao.dailyTotals(from: from, to: now),
+        _studyDao.studyStreak(),
       ]);
       if (!mounted) return;
       setState(() {
         _stats = results[0] as TodayStats;
         _myCount = results[1] as int;
         _dayNumber = results[2] as int;
+        _dayTotals = results[3] as Map<String, DayTotal>;
+        _streak = results[4] as int;
         _loading = false;
       });
     } catch (_) {
@@ -103,7 +118,7 @@ class _StudyPageState extends State<StudyPage>
               // 底部 96 + 安全区：Tab 栏浮在内容上（extendBody），别把最后一行说明挡住。
               padding: ShellPadding.scroll(context),
               children: [
-                _TodayCard(stats: _stats, loading: _loading),
+                TodayCard(stats: _stats, loading: _loading),
                 if (_stats.reduced) ...[
                   const SizedBox(height: 12),
                   _LapseNotice(stats: _stats),
@@ -132,6 +147,9 @@ class _StudyPageState extends State<StudyPage>
                   mastered: _stats.mastered,
                   total: _myCount,
                 ),
+                const SizedBox(height: 20),
+                // 学习足迹（v0.7.4）：数据区连成一片，规则说明沉底。
+                StudyHeatmap(totals: _dayTotals, streak: _streak),
                 const SizedBox(height: 32),
                 const _SectionLabel('怎么排的'),
                 const SizedBox(height: 12),
@@ -151,74 +169,6 @@ class _StudyPageState extends State<StudyPage>
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TodayCard extends StatelessWidget {
-  const _TodayCard({required this.stats, required this.loading});
-
-  final TodayStats stats;
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final target = stats.newTarget <= 0 ? AppDefaults.dailyNewWordTarget : stats.newTarget;
-    final done = stats.newLearned;
-    final ratio = target == 0 ? 0.0 : (done / target).clamp(0.0, 1.0);
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.divider, width: 0.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('今日新词', style: text.labelMedium),
-              Text('目标 $target 词', style: text.labelSmall),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(loading ? '—' : '$done', style: text.displayLarge),
-              const SizedBox(width: 6),
-              Text(
-                '/ $target',
-                style: text.titleLarge?.copyWith(color: AppColors.textTertiary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              value: ratio,
-              minHeight: 3,
-              backgroundColor: AppColors.surfaceMuted,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              _Metric(label: '新词', value: '$done'),
-              const SizedBox(width: 28),
-              _Metric(label: '待复习', value: '${stats.dueReview}'),
-              const SizedBox(width: 28),
-              _Metric(label: '答错', value: '${stats.wrongToday}'),
-            ],
           ),
         ],
       ),
@@ -252,27 +202,6 @@ class _LapseNotice extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(value, style: text.titleLarge?.copyWith(fontSize: 20)),
-        const SizedBox(height: 2),
-        Text(label, style: text.labelSmall),
-      ],
     );
   }
 }

@@ -21,6 +21,10 @@ APP = os.path.join(ROOT, "app")
 LIB = os.path.join(APP, "lib")
 TEST = os.path.join(APP, "test")
 
+# 影响面比对的区间：v0.6.9 收尾 → v0.7.0 收尾。
+BASE = "96fa222"
+REF = "2de0086"
+
 passed = 0
 failed = 0
 
@@ -178,9 +182,12 @@ def page_checks():
     # 首页
     check("首页主按钮是玻璃胶囊（两个）", study.count("_GlassButton(") >= 2 or
           (study.count("GlassSurface(") >= 2 and "_GlassButton" in study))
+    # v0.7.4 起任务卡拆到 features/study/today_card.dart，断言跟着文件走。
+    today_card = read(os.path.join(LIB, "features", "study", "today_card.dart"))
     check("首页任务卡 / 数字卡是纸面卡，不上玻璃",
-          "_TodayCard" in study and "AppColors.surface" in study and
-          "GlassSurface" not in study.split("class _TodayCard")[1].split("class _LapseNotice")[0])
+          "class TodayCard extends StatelessWidget" in today_card
+          and "AppColors.surface" in today_card
+          and "GlassSurface" not in today_card)
     # v0.7.1 起底部留白统一走 ShellPadding（96 + 系统安全区），两种写法都算合格。
     check("首页列表底部给悬浮 Tab 栏留位置",
           "fromLTRB(20, 8, 20, 96)" in study or
@@ -220,12 +227,11 @@ def page_checks():
 
 
 def impact_checks():
+    # 影响面是「v0.7.0 那一版到底改了什么」的存档，所以比对的是
+    # BASE..REF 两个提交，不是工作区（踩坑 40：比对工作区的脚本只能绿一个版本）。
     print("[影响面：数据层零改动]")
     changed = set()
-    for line in git("diff", "--name-only", "HEAD").splitlines():
-        if line.strip():
-            changed.add(line.strip())
-    for line in git("ls-files", "--others", "--exclude-standard").splitlines():
+    for line in git("diff", "--name-only", f"{BASE}..{REF}").splitlines():
         if line.strip():
             changed.add(line.strip())
 

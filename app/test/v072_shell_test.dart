@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mw_english/app/shell/home_shell.dart';
@@ -75,16 +77,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final base = _versionFromPubspec();
     final expected = GlassRefraction.supported
-        ? '0.7.3 (2018) · 真折射开'
-        : '0.7.3 (2018) · 玻璃回落';
+        ? '$base · 真折射开'
+        : '$base · 玻璃回落';
     expect(find.text(expected), findsOneWidget);
     expect(find.text('版本'), findsOneWidget);
   });
 
   test('版本行两种状态文案（第三态只是探测中，不猜）', () {
-    expect(versionLabel(true), '0.7.3 (2018) · 真折射开');
-    expect(versionLabel(false), '0.7.3 (2018) · 玻璃回落');
-    expect(versionLabel(null), '0.7.3 (2018)');
+    final base = _versionFromPubspec();
+    expect(versionLabel(true), '$base · 真折射开');
+    expect(versionLabel(false), '$base · 玻璃回落');
+    expect(versionLabel(null), base);
   });
+}
+
+/// 从 pubspec 读出「0.7.x (20xx)」，省得每次发版手工改测试里的版本号。
+///
+/// Flutter 分架构构建会把 versionCode 再 +2000（本工程一直这么对：+19 → 2019）。
+String _versionFromPubspec() {
+  final pub = File('pubspec.yaml').readAsStringSync();
+  final m = RegExp(r'version: (\d+\.\d+\.\d+)\+(\d+)').firstMatch(pub)!;
+  return '${m.group(1)} (${int.parse(m.group(2)!) + 2000})';
 }
