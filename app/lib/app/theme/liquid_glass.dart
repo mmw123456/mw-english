@@ -523,6 +523,7 @@ class GlassSurface extends StatefulWidget {
 
 class _GlassSurfaceState extends State<GlassSurface> {
   ui.FragmentShader? _shader;
+  ui.ImageFilter? _filter;
   Size? _shaderSize;
   double? _shaderBevel;
   double? _shaderRadius;
@@ -545,6 +546,16 @@ class _GlassSurfaceState extends State<GlassSurface> {
       // 首次布局已经过了，尺寸在 postFrame 里才读得到。
       _scheduleSync();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant GlassSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.blur != widget.blur ||
+        oldWidget.bevelDepth != widget.bevelDepth) {
+      _filter = null;
+      _shaderSize = null;
+    }
   }
 
   void _scheduleSync() {
@@ -581,6 +592,8 @@ class _GlassSurfaceState extends State<GlassSurface> {
 
     _shader?.dispose();
     _shader = shader;
+    // filter 引用 shader；换 shader 就得丢掉旧 filter。
+    _filter = null;
     _shaderSize = size;
     _shaderBevel = bevel;
     _shaderRadius = radius;
@@ -589,6 +602,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
 
   @override
   void dispose() {
+    _filter = null;
     _shader?.dispose();
     super.dispose();
   }
@@ -597,20 +611,27 @@ class _GlassSurfaceState extends State<GlassSurface> {
   ui.ImageFilter? _refractionFilter() {
     final shader = _shader;
     if (shader == null) return null;
+    // 尺寸不变时复用同一个 filter：滚动重建也不必每帧重造。
+    final cached = _filter;
+    if (cached != null) return cached;
     try {
       final bent = ui.ImageFilter.shader(
         shader,
         filterQuality: ui.FilterQuality.low,
       );
-      if (widget.blur <= 0.05) return bent;
+      if (widget.blur <= 0.05) {
+        _filter = bent;
+        return bent;
+      }
       // 先磨砂（inner）再折射（outer）：折射采样的是已经柔化的背景。
-      return ui.ImageFilter.compose(
+      _filter = ui.ImageFilter.compose(
         outer: bent,
         inner: ui.ImageFilter.blur(
           sigmaX: widget.blur,
           sigmaY: widget.blur,
         ),
       );
+      return _filter;
     } catch (_) {
       return null;
     }
