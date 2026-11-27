@@ -15,6 +15,7 @@ import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/killed_word.dart';
 import '../../data/models/word_entry.dart';
+import 'import_page.dart';
 import 'word_detail_page.dart';
 
 /// 词库页：我的词表 + 离线查词。
@@ -40,6 +41,12 @@ class _WordsPageState extends State<WordsPage>
 
   bool _loading = true;
   String? _error;
+
+  /// 设置变了、或词库变了（导入 / 恢复）都走这一条监听。
+  late final Listenable _signals = Listenable.merge([
+    AppSignals.settingsChanged,
+    AppSignals.libraryChanged,
+  ]);
 
   int _myCount = 0;
   int _addedCount = 0;
@@ -81,13 +88,13 @@ class _WordsPageState extends State<WordsPage>
   @override
   void initState() {
     super.initState();
-    AppSignals.settingsChanged.addListener(_onSettingsChanged);
+    _signals.addListener(_onDataChanged);
     _loadBase();
   }
 
   @override
   void dispose() {
-    AppSignals.settingsChanged.removeListener(_onSettingsChanged);
+    _signals.removeListener(_onDataChanged);
     _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -95,7 +102,7 @@ class _WordsPageState extends State<WordsPage>
 
   /// 设置页改了遮盖中文 / 每日目标后重读。遮盖是这一页的显示状态，
   /// 目标不直接显示，但配额与箱位可能变，一起刷新不亏。
-  void _onSettingsChanged() {
+  void _onDataChanged() {
     if (!mounted) return;
     _loadBase();
     if (_searching && _query.isNotEmpty) _runSearch(_query);
@@ -229,6 +236,22 @@ class _WordsPageState extends State<WordsPage>
     }
   }
 
+  /// 打开导入页（v0.9.0）。导入页自己负责解析与预览，这里只接结果：
+  /// 真的写进去了就重读词库，并弹一句「导入了 N 个」。
+  Future<void> _openImport() async {
+    final imported = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(builder: (_) => const ImportPage()),
+    );
+    if (!mounted || imported == null) return;
+    _loadBase();
+    if (_searching && _query.isNotEmpty) _runSearch(_query);
+    if (imported > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已导入 $imported 个词，按添加顺序排进每日新词')),
+      );
+    }
+  }
+
   Future<void> _openDetail(String wordKey, {String? displayWord}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -256,6 +279,14 @@ class _WordsPageState extends State<WordsPage>
       appBar: AppBar(
         title: const Text('词库'),
         actions: [
+          // 导入词表（v0.9.0）：词库页唯一入口，不占 Tab、不上首页。
+          IconButton(
+            key: const ValueKey('import-entry'),
+            tooltip: '导入词表',
+            onPressed: _openImport,
+            icon: const Icon(Icons.file_upload_outlined,
+                size: 20, color: AppColors.textSecondary),
+          ),
           IconButton(
             tooltip: _masked ? '取消遮盖中文' : '遮盖中文',
             onPressed: _toggleMask,

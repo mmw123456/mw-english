@@ -40,21 +40,26 @@ class DetailDao {
       whereArgs: [key],
       limit: 1,
     );
-    if (mine.isEmpty && dict.isEmpty) return null;
-
-    final my = mine.isEmpty ? null : mine.first;
-    final dic = dict.isEmpty ? null : dict.first;
-
-    final starRows = await db.query(
-      'study_record',
-      columns: ['starred', 'box', 'started', 'killed'],
+    // 导入的词可能不在内置词典里（v0.9.0），所以三个来源都要问一遍。
+    final addedRows = await db.query(
+      'user_added_words',
+      columns: ['word_key', 'meaning'],
       where: 'word_key = ?',
       whereArgs: [key],
       limit: 1,
     );
-    final addedRows = await db.query(
-      'user_added_words',
-      columns: ['word_key'],
+    if (mine.isEmpty && dict.isEmpty && addedRows.isEmpty) return null;
+
+    final my = mine.isEmpty ? null : mine.first;
+    final dic = dict.isEmpty ? null : dict.first;
+    final addedMeaning = (addedRows.isEmpty
+            ? ''
+            : (addedRows.first['meaning'] as String?) ?? '')
+        .trim();
+
+    final starRows = await db.query(
+      'study_record',
+      columns: ['starred', 'box', 'started', 'killed'],
       where: 'word_key = ?',
       whereArgs: [key],
       limit: 1,
@@ -65,6 +70,15 @@ class DetailDao {
     final started = ((record?['started'] as int?) ?? 0) == 1;
     // 学习池 = 820 + 自加词（v0.8.0，决策 107）。纯词典词不在池里，没有箱位。
     final inPool = my != null || addedRows.isNotEmpty;
+
+    // 释义取谁：820 词的单词本补充 > 导入时文件自带的 > 内置词典。
+    // 文件自带优先于词典，这是需求「行里自带中文释义的保留原释义」的落点。
+    final myMeaning = ((my?['meaning_ecdict'] as String?) ?? '').trim();
+    final meaningEcdict = myMeaning.isNotEmpty
+        ? myMeaning
+        : (addedMeaning.isNotEmpty
+            ? addedMeaning
+            : ((dic?['translation'] as String?) ?? '').trim());
 
     return WordDetail(
       wordKey: key,
@@ -78,10 +92,7 @@ class DetailDao {
           .trim(),
       meaningPdf: (my?['meaning_pdf'] as String?) ?? '',
       pdfTruncated: ((my?['pdf_truncated'] as int?) ?? 0) == 1,
-      meaningEcdict: ((my?['meaning_ecdict'] as String?) ??
-              (dic?['translation'] as String?) ??
-              '')
-          .trim(),
+      meaningEcdict: meaningEcdict,
       pos: ((dic?['pos'] as String?) ?? (my?['pos'] as String?) ?? '').trim(),
       tag: ((my?['tag'] as String?) ?? (dic?['tag'] as String?) ?? '').trim(),
       collins: (dic?['collins'] as int?) ?? ((my?['collins'] as int?) ?? 0),

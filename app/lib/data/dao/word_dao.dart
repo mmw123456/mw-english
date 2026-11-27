@@ -7,6 +7,12 @@ import '../models/word_entry.dart';
 class WordDao {
   const WordDao();
 
+  /// 自加词的释义表达式：**导入时自带的 > 内置词典的 > 空**（v0.9.0）。
+  ///
+  /// 抽出常量是因为它同时出现在 SELECT 与 WHERE 里，抄两遍容易改漏一处。
+  static const String _addedMeaningExpr =
+      "COALESCE(NULLIF(u.meaning, ''), w.translation, '')";
+
   /// 我的词表条数（820）。
   Future<int> countMyWords() async {
     final db = await AppDatabase.open();
@@ -124,13 +130,25 @@ class WordDao {
     return DictEntry.fromRow(rows.first);
   }
 
-  /// 自加词（用户在词典详情页点「加入我的词表」）。按加入时间倒序。
+  /// 自加词（用户在词典详情页点「加入我的词表」，v0.9.0 起也包括导入的词）。
+  /// 按加入时间倒序。
+  ///
+  /// **LEFT JOIN 是必须的**：导入的词可能不在 43,350 词的内置词典里（短语、生僻词），
+  /// 用 INNER JOIN 会让它们从词库里凭空消失。释义优先取导入时自带的
+  /// `user_added_words.meaning`，没有才退到词典。
   Future<List<DictEntry>> loadAddedWords({int limit = 300}) async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery(
       '''
-      SELECT w.* FROM user_added_words u
-      JOIN words w ON w.word = u.word_key
+      SELECT COALESCE(w.word, u.word_key) AS word,
+             COALESCE(w.phonetic, '') AS phonetic,
+             $_addedMeaningExpr AS translation,
+             COALESCE(w.pos, '') AS pos,
+             COALESCE(w.tag, '') AS tag,
+             COALESCE(w.collins, 0) AS collins,
+             COALESCE(w.frq, 0) AS frq
+      FROM user_added_words u
+      LEFT JOIN words w ON w.word = u.word_key
       ORDER BY u.added_at DESC
       LIMIT ?
       ''',
@@ -139,7 +157,7 @@ class WordDao {
     return rows.map(DictEntry.fromRow).toList();
   }
 
-  /// 自加词里查：英文按单词前缀，中文按释义包含（v0.6.7）。
+  /// 自加词里查：英文按单词前缀，中文按释义包含（v0.6.7，v0.9.0 扩到导入词）。
   Future<List<DictEntry>> searchAddedWords(String query, {int limit = 20}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
@@ -148,9 +166,16 @@ class WordDao {
     if (_isChinese(q)) {
       final rows = await db.rawQuery(
         '''
-        SELECT w.* FROM user_added_words u
-        JOIN words w ON w.word = u.word_key
-        WHERE w.translation LIKE ?1
+        SELECT COALESCE(w.word, u.word_key) AS word,
+               COALESCE(w.phonetic, '') AS phonetic,
+               $_addedMeaningExpr AS translation,
+               COALESCE(w.pos, '') AS pos,
+               COALESCE(w.tag, '') AS tag,
+               COALESCE(w.collins, 0) AS collins,
+               COALESCE(w.frq, 0) AS frq
+        FROM user_added_words u
+        LEFT JOIN words w ON w.word = u.word_key
+        WHERE $_addedMeaningExpr LIKE ?1
         ORDER BY u.added_at DESC
         LIMIT ?2
         ''',
@@ -161,8 +186,15 @@ class WordDao {
 
     final rows = await db.rawQuery(
       '''
-      SELECT w.* FROM user_added_words u
-      JOIN words w ON w.word = u.word_key
+      SELECT COALESCE(w.word, u.word_key) AS word,
+             COALESCE(w.phonetic, '') AS phonetic,
+             $_addedMeaningExpr AS translation,
+             COALESCE(w.pos, '') AS pos,
+             COALESCE(w.tag, '') AS tag,
+             COALESCE(w.collins, 0) AS collins,
+             COALESCE(w.frq, 0) AS frq
+      FROM user_added_words u
+      LEFT JOIN words w ON w.word = u.word_key
       WHERE u.word_key LIKE ?1
       ORDER BY CASE WHEN u.word_key = ?2 THEN 0
                     WHEN u.word_key LIKE ?3 THEN 1

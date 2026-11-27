@@ -34,7 +34,8 @@ class AppDatabase {
   /// 2 = 增加 `synonyms`、`user_added_words`（v0.4.0）。
   /// 3 = `study_record` 增加 `started` / `retest` / `peak_box`（v0.5.0）。
   /// 4 = 增加 `daily_stat` 按天完成日志（v0.7.4，热力图用）。
-  static const int _schemaVersion = 4;
+  /// 5 = `user_added_words` 增加 `meaning` / `batch_id`，新增 `import_batch`（v0.9.0）。
+  static const int _schemaVersion = 5;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -104,6 +105,19 @@ class AppDatabase {
       await db.execute(
         'ALTER TABLE study_record ADD COLUMN peak_box INTEGER NOT NULL DEFAULT 0',
       );
+    }
+
+    // v0.9.0：自加词补释义与批次号。老库里这两列不存在，靠列名判断再 ALTER。
+    final addedCols = (await db.rawQuery('PRAGMA table_info(user_added_words)'))
+        .map((r) => r['name'] as String)
+        .toSet();
+    if (!addedCols.contains('meaning')) {
+      await db.execute(
+        "ALTER TABLE user_added_words ADD COLUMN meaning TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!addedCols.contains('batch_id')) {
+      await db.execute('ALTER TABLE user_added_words ADD COLUMN batch_id INTEGER');
     }
   }
 
@@ -194,10 +208,29 @@ class AppDatabase {
     );
 
     // 用户从词典里自己加进来的词。不动 my_words 的 1–820 原序。
+    //
+    // v0.9.0（schema 5）：加 `meaning` 与 `batch_id`。
+    // - `meaning`：导入时文件里自带的释义。以前自加词的释义只能靠 `words.translation`，
+    //   导入的词条一旦不在 43,350 词词典里就什么都显示不出来；有了这列才能
+    //   「自带释义保留 → 没有的查词典 → 都查不到标未查到」。
+    // - `batch_id`：来自哪一批导入（`import_batch`），方便溯源与按批撤销。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS user_added_words(
         word_key TEXT PRIMARY KEY,
-        added_at INTEGER NOT NULL
+        added_at INTEGER NOT NULL,
+        meaning  TEXT NOT NULL DEFAULT '',
+        batch_id INTEGER
+      )
+    ''');
+
+    // 导入批次（v0.9.0）：一次导入一条，记文件名与日期。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS import_batch(
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_name   TEXT NOT NULL,
+        imported_at INTEGER NOT NULL,
+        word_count  INTEGER NOT NULL,
+        skipped     INTEGER NOT NULL DEFAULT 0
       )
     ''');
 

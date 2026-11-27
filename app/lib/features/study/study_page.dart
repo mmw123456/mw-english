@@ -31,6 +31,13 @@ class _StudyPageState extends State<StudyPage>
   static const _wordDao = WordDao();
   static const _settings = SettingsDao();
 
+  /// 设置变了、或词库变了（导入）都走这一条：两个 ValueNotifier 合成一个监听，
+  /// 免得 initState / dispose 里各挂两次。
+  late final Listenable _signals = Listenable.merge([
+    AppSignals.settingsChanged,
+    AppSignals.libraryChanged,
+  ]);
+
   TodayStats _stats = TodayStats.empty;
   int _myCount = 0;
 
@@ -55,19 +62,19 @@ class _StudyPageState extends State<StudyPage>
   @override
   void initState() {
     super.initState();
-    AppSignals.settingsChanged.addListener(_onSettingsChanged);
+    _signals.addListener(_onDataChanged);
     _load();
   }
 
   @override
   void dispose() {
-    AppSignals.settingsChanged.removeListener(_onSettingsChanged);
+    _signals.removeListener(_onDataChanged);
     super.dispose();
   }
 
-  /// 设置页改了每日目标 / 遮盖 / 朗读后重读。首页的环、状态行与配额
-  /// 都从库里算，重读一次就全部跟上（决策 110）。
-  void _onSettingsChanged() => _load();
+  /// 设置变了、或者自加词变了（导入 / 撤销）都要重读：首页的环、状态行、
+  /// 配额、全部词汇都从库里算，重读一次就全部跟上（决策 110 / v0.9.0）。
+  void _onDataChanged() => _load();
 
   Future<void> _load() async {
     try {

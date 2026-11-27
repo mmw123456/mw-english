@@ -244,9 +244,10 @@ class StudyDao {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery('''
       SELECT r.word_key,
-             COALESCE(m.word, w.word, r.word_key) AS word,
+             COALESCE(m.word, w.word, u.word_key, r.word_key) AS word,
              COALESCE(NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
-             COALESCE(NULLIF(m.meaning_pdf, ''), w.translation, '') AS meaning,
+             COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(u.meaning, ''),
+                      w.translation, '') AS meaning,
              CASE WHEN m.word_key IS NULL THEN 0 ELSE 1 END AS in_book,
              CASE WHEN u.word_key IS NULL THEN 0 ELSE 1 END AS added,
              r.box
@@ -556,12 +557,14 @@ class StudyDao {
           WHERE (r.word_key IS NULL OR r.started = 0)
             AND COALESCE(r.killed, 0) = 0
           UNION ALL
-          SELECT w.word AS word_key, w.word AS word,
-                 w.phonetic AS phonetic, '' AS meaning_pdf,
-                 COALESCE(w.translation, '') AS meaning_ecdict,
+          SELECT u.word_key AS word_key,
+                 COALESCE(w.word, u.word_key) AS word,
+                 COALESCE(w.phonetic, '') AS phonetic,
+                 '' AS meaning_pdf,
+                 COALESCE(NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
                  1 AS grp, u.added_at AS ord
           FROM user_added_words u
-          JOIN words w ON w.word = u.word_key
+          LEFT JOIN words w ON w.word = u.word_key
           LEFT JOIN study_record r ON r.word_key = u.word_key
           WHERE (r.word_key IS NULL OR r.started = 0)
             AND COALESCE(r.killed, 0) = 0
@@ -811,6 +814,17 @@ class StudyDao {
         FROM my_words m
         LEFT JOIN study_record r ON r.word_key = m.word_key
         WHERE m.word_key = ?1
+        UNION ALL
+        SELECT COALESCE(w.word, u.word_key) AS word_key,
+               COALESCE(w.word, u.word_key) AS word,
+               COALESCE(w.phonetic, '') AS phonetic, '' AS meaning_pdf,
+               COALESCE(NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
+               COALESCE(r.box, 0) AS box
+        FROM user_added_words u
+        LEFT JOIN words w ON w.word = u.word_key
+        LEFT JOIN study_record r ON r.word_key = u.word_key
+        WHERE u.word_key = ?1
+          AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key)
         UNION ALL
         SELECT w.word AS word_key, w.word AS word,
                w.phonetic AS phonetic, '' AS meaning_pdf,

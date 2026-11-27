@@ -2,7 +2,7 @@ name: mw_english
 description: "MW English — 离线背单词 App"
 publish_to: 'none'
 
-version: 0.8.0+25
+version: 0.9.0+26
 
 environment:
   sdk: ^3.14.0
@@ -15,6 +15,10 @@ dependencies:
   # 本地库：词库与学习记录都在 SQLite，全程离线
   sqflite: ^2.4.6
   path: ^1.9.0
+  archive: ^4.7.1
+  xml: ^7.1.0
+  ffi: ^2.2.0
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:
