@@ -15,7 +15,7 @@ import 'settings_page.dart';
 /// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.10.0 (2027)';
+  const base = '0.11.0 (2028)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }

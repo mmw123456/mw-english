@@ -9,6 +9,7 @@ import '../../app/widgets/press_scale.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
+import '../lookup/lookup_page.dart';
 import 'box_band.dart';
 import 'study_heatmap.dart';
 import 'study_session_page.dart';
@@ -119,6 +120,19 @@ class _StudyPageState extends State<StudyPage>
     if (changed != false) _load();
   }
 
+  /// 顶部查词入口（v0.11.0）。
+  ///
+  /// 学习 Tab 原来没有搜索框，这里补一颗放大镜而不是加一整行搜索胶囊 ——
+  /// 首页版面是 v0.7.8 主角化调过的，不适合再压一条常驻输入框。
+  Future<void> _openLookup() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const LookupPage()),
+    );
+    if (!mounted) return;
+    // 查词页里可能加入了生词本 / 斩了词，配额与词数要重算。
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
@@ -126,6 +140,12 @@ class _StudyPageState extends State<StudyPage>
       appBar: AppBar(
         title: const Text('学习'),
         actions: [
+          IconButton(
+            key: const ValueKey('home-lookup'),
+            tooltip: '查词',
+            onPressed: _openLookup,
+            icon: const Icon(Icons.search, size: 20, color: AppColors.textSecondary),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 20),
             child: Center(

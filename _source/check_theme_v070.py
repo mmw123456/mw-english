@@ -194,7 +194,10 @@ def page_checks():
           "ShellPadding.scroll(context)" in study)
 
     # 词库
-    search_block = words.split("class _SearchField")[1].split("/// 词表排序")[0]
+    # v0.11.0：搜索框从 words_page.dart 的私有 _SearchField 抽到
+    # app/widgets/search_capsule.dart（词库页与查词页共用），断言跟着文件走
+    # —— 踩坑 47 同一条规矩（被门禁引用的类搬家，同轮改断言）。
+    search_block = read(os.path.join(LIB, "app", "widgets", "search_capsule.dart"))
     check("词库搜索框是玻璃胶囊", "GlassSurface(" in search_block and "radius: 999" in search_block)
     # v0.7.7：`_WordRow` 改公开成 `WordRow`（供 widget 测试喂固定箱位），
     # 断言跟着读新类名 —— 踩坑 47：改名被门禁引用的类，同一轮就要改断言。

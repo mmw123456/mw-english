@@ -244,7 +244,12 @@ class DetailDao {
   }
 
   /// 加入我的词表（自加）。已在 820 里就不动。
-  Future<void> addToMyList(String wordKey) async {
+  ///
+  /// v0.11.0：可以带释义。查词页加入的词可能是 43,350 词之外的短语/生僻词，
+  /// 只写 `word_key` 的话释义就只能靠 `words.translation` 兜底，一旦词典里没有
+  /// 就变成「未查到」（v0.9.0 踩过的同一类坑）。所以把查词页看到的那段释义
+  /// 一起存进 `user_added_words.meaning`。
+  Future<void> addToMyList(String wordKey, {String meaning = ''}) async {
     final db = await AppDatabase.open();
     final key = wordKey.trim().toLowerCase();
     final inBook = Sqflite.firstIntValue(await db.rawQuery(
@@ -255,7 +260,11 @@ class DetailDao {
     if (inBook > 0) return;
     await db.insert(
       'user_added_words',
-      {'word_key': key, 'added_at': DateTime.now().millisecondsSinceEpoch},
+      {
+        'word_key': key,
+        'added_at': DateTime.now().millisecondsSinceEpoch,
+        'meaning': meaning.trim(),
+      },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
   }

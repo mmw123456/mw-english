@@ -5,12 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../data/dao/article_dao.dart';
-import '../../data/dao/detail_dao.dart';
-import '../../data/dao/import_dao.dart';
+import '../../data/lookup/lookup_service.dart';
 import '../../data/models/article.dart';
-import '../../data/models/word_detail.dart';
 import '../../data/tts/article_reader.dart';
 import '../../data/tts/speech.dart';
+import '../lookup/lookup_page.dart';
+import '../lookup/lookup_result_card.dart';
 
 /// 文章详情页（v0.10.0）。
 ///
@@ -32,7 +32,9 @@ class ArticlePage extends StatefulWidget {
 
 class _ArticlePageState extends State<ArticlePage> {
   static const _dao = ArticleDao();
-  static const _detailDao = DetailDao();
+
+  /// v0.11.0：双击查词改走统一查词（与首页 / 词库页 / 学习页同一套）。
+  static final _lookupService = LookupService();
 
   late final ArticleReader _reader = widget.reader ?? ArticleReader();
 
@@ -111,10 +113,21 @@ class _ArticlePageState extends State<ArticlePage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final detail = await _detailDao.load(word);
+      final view = await _lookupService.lookup(word);
       if (!mounted) return;
-      if (detail == null) {
-        _snack('离线词典里查不到「$word」。');
+      final result = view.result;
+      if (result == null) {
+        // 双击的大概是变形词（abandoning / abandoned），库里没有同形词条，
+        // 但有候选。交给查词页让用户自己选，比在这里猜一个更靠谱。
+        if (view.candidates.isNotEmpty) {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => LookupPage(initialQuery: view.query),
+            ),
+          );
+          return;
+        }
+        _snack('未查到「$word」。离线词库没这个词，不联网查。');
         return;
       }
       await showModalBottomSheet<void>(
@@ -123,7 +136,7 @@ class _ArticlePageState extends State<ArticlePage> {
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
         ),
-        builder: (_) => _WordSheet(detail: detail),
+        builder: (_) => _WordSheet(result: result, service: _lookupService),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -375,141 +388,79 @@ class _ReaderBar extends StatelessWidget {
   }
 }
 
-/// 双击查词的底部弹层：词 / 音标 / 释义 / 发音 / 加入生词本。
+/// 双击查词的底部弹层（v0.11.0）：只是个壳，内容是共用的 [LookupResultCard]。
+///
+/// v0.10.0 这里自己画过一套「词 / 音标 / 释义 / 发音 / 加入生词本」，跟词条详情页
+/// 是两份实现、两套加词逻辑。v0.11.0 起四个入口共用一张卡、一个查词函数，
+/// 这里只剩弹层的圆角、把手与安全区。
 class _WordSheet extends StatefulWidget {
-  const _WordSheet({required this.detail});
+  const _WordSheet({required this.result, required this.service});
 
-  final WordDetail detail;
+  final LookupResult result;
+  final LookupService service;
 
   @override
   State<_WordSheet> createState() => _WordSheetState();
 }
 
 class _WordSheetState extends State<_WordSheet> {
-  static const _importDao = ImportDao();
-
   bool _adding = false;
   bool _added = false;
 
-  String get _meaning {
-    final pdf = widget.detail.meaningPdf.trim();
-    if (pdf.isNotEmpty) return pdf;
-    return widget.detail.meaningEcdict.trim();
+  Future<void> _speak() async {
+    final ok = await Speech.speak(widget.result.wordKey);
+    if (!ok && mounted) _snack('这台手机没有可用的英文语音引擎');
   }
 
   Future<void> _add() async {
     if (_adding || _added) return;
     setState(() => _adding = true);
     try {
-      await _importDao.commit(
-        fileName: '阅读页查词',
-        candidates: [
-          ImportCandidate(word: widget.detail.wordKey, meaning: _meaning),
-        ],
-      );
+      final added = await widget.service.addToLibrary(widget.result);
       if (!mounted) return;
-      AppSignals.libraryUpdated();
-      setState(() => _added = true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('「${widget.detail.wordKey}」已进生词本，从 0 箱开始。')),
-      );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('加入失败，再试一次。')),
-        );
+      if (added) {
+        AppSignals.libraryUpdated();
+        setState(() => _added = true);
+        _snack('「${widget.result.wordKey}」已进生词本，从 0 箱开始。');
       }
+    } catch (_) {
+      if (mounted) _snack('加入失败，再试一次。');
     } finally {
       if (mounted) setState(() => _adding = false);
     }
   }
 
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final d = widget.detail;
-    final inList = d.inMyList || _added;
-
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Center(
-              child: Container(
-                width: 34,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.divider,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+            Container(
+              width: 34,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.divider,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    d.word.isEmpty ? d.wordKey : d.word,
-                    style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                if (d.phonetic.trim().isNotEmpty)
-                  Text(
-                    '/${d.phonetic.trim()}/',
-                    style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
-                  ),
-                const Spacer(),
-                IconButton(
-                  key: const ValueKey('sheet-speak'),
-                  onPressed: () => Speech.speak(d.wordKey),
-                  tooltip: '发音',
-                  iconSize: 20,
-                  icon: const Icon(Icons.volume_up_outlined, color: AppColors.textSecondary),
-                ),
-              ],
+            const SizedBox(height: 10),
+            LookupResultCard(
+              result: widget.result,
+              adding: _adding,
+              justAdded: _added,
+              onSpeak: _speak,
+              onAdd: _add,
             ),
-            const SizedBox(height: 4),
-            if (_meaning.isEmpty)
-              Text(
-                '离线词典里没有释义。',
-                style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
-              )
-            else
-              Text(
-                _meaning,
-                style: text.bodyMedium?.copyWith(
-                  color: AppColors.textSecondary,
-                  height: 1.8,
-                ),
-              ),
-            if (d.killed) ...[
-              const SizedBox(height: 8),
-              Text(
-                '这个词已斩（不在学习队列里）。',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
-              ),
-            ],
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                key: const ValueKey('sheet-add'),
-                onPressed: inList || _adding ? null : _add,
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                child: Text(
-                  inList
-                      ? '已在词表里'
-                      : (_adding ? '加入中…' : '加入生词本'),
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
           ],
         ),
       ),

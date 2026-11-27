@@ -14,6 +14,7 @@ import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
 import '../../data/study/study_flow.dart';
 import '../../data/tts/speech.dart';
+import '../lookup/lookup_page.dart';
 import '../words/word_detail_page.dart';
 
 /// 学习会话：单词 + 四个中文意思，只有这一种题。
@@ -379,6 +380,17 @@ class _StudySessionPageState extends State<_StudySessionView> {
     }
   }
 
+  /// 卡片上的放大镜（v0.11.0）：查任意词，**不记答题、不动这张卡**。
+  ///
+  /// 只 push 一个页面：不碰 `_progress` / `_index` / `_queue`，不写库，
+  /// 也不触发「答完自动进详情」那条 500ms 的跳转。
+  /// 顶栏的书本图标仍进当前词的完整词条，两个入口分工不同。
+  Future<void> _openLookup() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const LookupPage()),
+    );
+  }
+
   /// 进详情页，返回这个词是不是在详情页里被斩了。
   ///
   /// 不靠 pop 的返回值：系统返回键 pop 出来是 null，改用回库查 `killed`，
@@ -570,6 +582,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
           child: StudyWordCard(
             card: card,
             onSpeak: () => _speak(card.word),
+            onLookup: _openLookup,
           ),
         ),
         const SizedBox(height: 20),
@@ -752,10 +765,13 @@ class _StudySessionPageState extends State<_StudySessionView> {
 /// 所以 36pt 单词和音标都不会被折碎。背后的氛围渐变透过这层玻璃还能看到一点，
 /// 玻璃才有东西可弯 —— 不然跟深色卡片没区别。
 class StudyWordCard extends StatelessWidget {
-  const StudyWordCard({required this.card, this.onSpeak, super.key});
+  const StudyWordCard({required this.card, this.onSpeak, this.onLookup, super.key});
 
   final StudyCard card;
   final VoidCallback? onSpeak;
+
+  /// 卡片右上角的放大镜（v0.11.0）：随时查别的词，不记答题、不动这张卡。
+  final VoidCallback? onLookup;
 
   @override
   Widget build(BuildContext context) {
@@ -769,15 +785,37 @@ class StudyWordCard extends StatelessWidget {
           child: GlassSurface(
             radius: LiquidGlass.bevel,
             padding: const EdgeInsets.all(20),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(card.word, style: text.displaySmall),
-                if (card.phonetic.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  // 音标是小字，落在中央平坦区：那里不弯，不会被高光切碎。
-                  Text('/${card.phonetic}/', style: text.bodyLarge),
-                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(card.word, style: text.displaySmall),
+                      if (card.phonetic.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        // 音标是小字，落在中央平坦区：那里不弯，不会被高光切碎。
+                        Text('/${card.phonetic}/', style: text.bodyLarge),
+                      ],
+                    ],
+                  ),
+                ),
+                // 放大镜画在卡片**里面**（同一块玻璃面上），不另起一颗玻璃胶囊 ——
+                // 单词卡里只有两层玻璃是 `liquid_glass_test` 钉住的结构。
+                if (onLookup != null)
+                  IconButton(
+                    key: const ValueKey('card-lookup'),
+                    onPressed: onLookup,
+                    tooltip: '查词',
+                    iconSize: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      color: LiquidGlass.textSecondary,
+                    ),
+                  ),
               ],
             ),
           ),

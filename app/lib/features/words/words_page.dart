@@ -6,14 +6,15 @@ import '../../app/app_signals.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
-import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
+import '../../app/widgets/search_capsule.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/killed_word.dart';
+import '../../data/lookup/lookup_service.dart';
 import '../../data/models/word_entry.dart';
 import 'import_page.dart';
 import 'word_detail_page.dart';
@@ -34,6 +35,9 @@ class _WordsPageState extends State<WordsPage>
   static const _dao = WordDao();
   static const _settings = SettingsDao();
   static const _detailDao = DetailDao();
+
+  /// 统一查词（v0.11.0）。搜索框里的每次查询都走它，不再在这一页里手拼三条 SQL。
+  static final _lookup = LookupService();
   static const _studyDao = StudyDao();
 
   final TextEditingController _searchCtrl = TextEditingController();
@@ -211,18 +215,16 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _runSearch(String q) async {
     try {
-      final results = await Future.wait([
-        _dao.searchMyWords(q),
-        _dao.searchDictionary(q),
-        _dao.searchAddedWords(q),
-      ]);
+      // v0.11.0：统一查词。规范化、中英分岔、三源并行与去重都在 LookupService 里，
+      // 这一页只是把三个来源的结果按自己的分组样式画出来。
+      final hits = await _lookup.search(q);
       if (!mounted) return;
       setState(() {
         _query = q;
         _searching = true;
-        _hitMy = results[0] as List<WordEntry>;
-        _hitDict = results[1] as List<DictEntry>;
-        _hitAdded = results[2] as List<DictEntry>;
+        _hitMy = hits.book;
+        _hitDict = hits.dict;
+        _hitAdded = hits.added;
       });
     } catch (_) {
       if (!mounted) return;
@@ -302,7 +304,8 @@ class _WordsPageState extends State<WordsPage>
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: _SearchField(
+            child: SearchCapsule(
+              key: const ValueKey('words-search'),
               controller: _searchCtrl,
               onChanged: _onQueryChanged,
               onClear: () {
@@ -571,67 +574,6 @@ class _WordsPageState extends State<WordsPage>
             ),
         ],
       ],
-    );
-  }
-}
-
-class _SearchField extends StatelessWidget {
-  const _SearchField({
-    required this.controller,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-
-    // 搜索框是控件层 → 玻璃胶囊（v0.7.0）。列表行仍压纸、不上玻璃。
-    return GlassSurface(
-      radius: 999,
-      blur: 0,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          const Icon(Icons.search, size: 18, color: AppColors.textTertiary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              onChanged: onChanged,
-              cursorColor: LiquidGlass.ink,
-              style: text.bodyMedium,
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                hintText: '查词，中英均可',
-                hintStyle: text.bodyMedium?.copyWith(
-                  color: AppColors.textTertiary,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-            ),
-          ),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: controller,
-            builder: (context, value, _) {
-              if (value.text.isEmpty) return const SizedBox.shrink();
-              return GestureDetector(
-                onTap: onClear,
-                behavior: HitTestBehavior.opaque,
-                child: const Padding(
-                  padding: EdgeInsets.only(left: 8),
-                  child: Icon(Icons.close, size: 17, color: AppColors.textTertiary),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
     );
   }
 }
