@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_defaults.dart';
 import 'liquid_glass.dart';
 
-/// 六箱色彩系统（v0.7.7）。
+/// 七箱色彩系统（v0.7.7）。
 ///
 /// 箱位 → 颜色是一张定死的表，纯函数 [boxColor] 直接给测试断言：
 ///

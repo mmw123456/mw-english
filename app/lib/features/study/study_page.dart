@@ -166,7 +166,7 @@ class _StudyPageState extends State<StudyPage>
                 const SizedBox(height: 32),
                 const _SectionLabel('怎么排的'),
                 const SizedBox(height: 12),
-                // 六箱色带（v0.7.7）：七段按箱位色排，段宽按词数占比。
+                // 七箱色带（v0.7.7）：七段按箱位色排，段宽按词数占比。
                 // 这条同时是全站图例 —— 词库色点、详情徽章、会话标签都认它。
                 // 加载中或读库失败时 counts 为空，整块不出现，免得先闪一排「0 词」。
                 if (_boxCounts.isNotEmpty) ...[

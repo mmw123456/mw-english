@@ -11,7 +11,7 @@ class AppDefaults {
   /// 每日待复习上限。超过上限的积压按天往后顺延，不堆在一天。
   static const int dailyReviewCap = 150;
 
-  /// Leitner 六箱的间隔天数（箱位 0 = 新词，1–5 = 已学）。
+  /// Leitner 七箱的间隔天数（箱位 0 = 新词，1–6 = 已学，其中 6 为已掌握）。
   static const List<int> boxIntervals = [0, 1, 2, 4, 7, 15, 30];
 
   /// 熟词保护：箱位达到该值后答错只降一档，不回到低箱。

@@ -170,6 +170,12 @@ allowed_files = {
     "app/lib/features/words/words_page.dart",
     "app/pubspec.yaml",
     "app/test/v079_weight_test.dart",
+    "DESIGN.md",  # 文档资产，与 README 同类
+    # 以下三处只订正注释（六箱 → 七箱、不归零 → 最低到 0），不改行为；
+    # 进白名单表示改动面已知，冻结面的「零改动」断言仍会如实报出。
+    "app/lib/app/app_defaults.dart",
+    "app/lib/app/theme/box_colors.dart",
+    "app/lib/data/study/leitner.dart",
     "项目日志.md",
     "_source/check_v079.py",
     "_source/release_notes_v079.md",
