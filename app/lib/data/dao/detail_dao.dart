@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 
 import '../db/app_database.dart';
+import '../examples/example_bank.dart';
 import '../models/word_detail.dart';
 import '../study/near_words.dart';
 
@@ -71,6 +72,10 @@ class DetailDao {
     // 学习池 = 820 + 自加词（v0.8.0，决策 107）。纯词典词不在池里，没有箱位。
     final inPool = my != null || addedRows.isNotEmpty;
 
+    // 例句（v0.12.0）：只读资源，与库无关；缺资源时是空表，界面显示「暂无例句」。
+    await ExampleBank.ensureLoaded();
+    final examples = ExampleBank.forWord(key);
+
     // 释义取谁：820 词的单词本补充 > 导入时文件自带的 > 内置词典。
     // 文件自带优先于词典，这是需求「行里自带中文释义的保留原释义」的落点。
     final myMeaning = ((my?['meaning_ecdict'] as String?) ?? '').trim();
@@ -106,6 +111,7 @@ class DetailDao {
       forms: forms,
       synonyms: await _loadSynonyms(db, key),
       nearWords: await _loadNearWords(db, key, (dic?['frq'] as int?) ?? 0),
+      examples: examples,
     );
   }
 

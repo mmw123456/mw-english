@@ -4,6 +4,7 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
+import '../../app/widgets/example_line.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
@@ -126,6 +127,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
         forms: d.forms,
         synonyms: d.synonyms,
         nearWords: d.nearWords,
+        examples: d.examples,
       );
     });
   }
@@ -328,6 +330,12 @@ class _WordDetailPageState extends State<WordDetailPage> {
           label: '词典补全',
           body: d.meaningEcdict.isEmpty ? '词典未收录这个词条' : d.meaningEcdict,
           dim: d.meaningEcdict.isEmpty,
+        ),
+        const SizedBox(height: 20),
+        ExampleSection(
+          examples: d.examples,
+          maskedOf: (i) => _maskedFor('ex-$i'),
+          onReveal: (i) => _reveal('ex-$i'),
         ),
         if (d.forms.isNotEmpty) ...[
           const SizedBox(height: 20),

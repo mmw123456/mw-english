@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
+import '../../app/widgets/example_line.dart';
 import '../../data/lookup/lookup_service.dart';
+import '../../data/models/word_example.dart';
 
 /// 查词结果卡（v0.11.0）。
 ///
@@ -40,6 +42,33 @@ class LookupResultCard extends StatelessWidget {
   final VoidCallback? onOpenDetail;
 
   bool get _inLibrary => result.inLibrary || justAdded;
+
+  /// 例句只显第一条（v0.12.0）：卡片是「快速看一眼释义」的地方，
+  /// 想看全部去完整词条。没有例句的 628 个词这里整块不出现，不占位置。
+  Widget _exampleBlock(BuildContext context, WordExample example) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      key: const ValueKey('lookup-example'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceMuted,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExampleLine(example: example, dense: true),
+          const SizedBox(height: 5),
+          Text(
+            'Tatoeba · CC-BY 2.0 FR',
+            key: const ValueKey('lookup-example-source'),
+            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// 已在库里时按钮上的那句话。
   String get inLibraryLabel {
@@ -146,6 +175,10 @@ class LookupResultCard extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 16),
+          if (result.detail.examples.isNotEmpty) ...[
+            _exampleBlock(context, result.detail.examples.first),
+            const SizedBox(height: 16),
+          ],
           SizedBox(
             width: double.infinity,
             child: FilledButton(

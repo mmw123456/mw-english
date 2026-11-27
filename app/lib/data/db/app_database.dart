@@ -36,7 +36,8 @@ class AppDatabase {
   /// 4 = 增加 `daily_stat` 按天完成日志（v0.7.4，热力图用）。
   /// 5 = `user_added_words` 增加 `meaning` / `batch_id`，新增 `import_batch`（v0.9.0）。
   /// 6 = 新增 `article` / `article_word`（v0.10.0，按词库生成文章）。
-  static const int _schemaVersion = 6;
+  /// 7 = 修正 `my_words` 第 257 条 `take` → `take advantage of`（v0.12.0）。
+  static const int _schemaVersion = 7;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -119,6 +120,59 @@ class AppDatabase {
     }
     if (!addedCols.contains('batch_id')) {
       await db.execute('ALTER TABLE user_added_words ADD COLUMN batch_id INTEGER');
+    }
+
+    // v0.12.0：修第 257 条被 PDF 换行切坏的词条（take + advantage of → take advantage of）。
+    // 新装的库已经是修好的，这里只对老库生效。
+    await _fixTakeEntry(db);
+  }
+
+  /// `my_words` 第 257 条的词条修正（v0.12.0）。
+  ///
+  /// 词汇书 PDF 里这个词条的单词列换行成 `take` / `advantage of`，旧解析把它当成
+  /// 「word=take、释义=advantage of phr. …」。修法是把两行合并回 `take advantage of`，
+  /// 释义去掉误并进来的前缀，音标与 ECDICT 释义置空（ECDICT 里那条是 take 的释义）。
+  ///
+  /// 只改「还是坏的那一条」，已经修过的库是空操作；用户学习记录按新 key 迁移，
+  /// 否则那条记录会变成孤儿（详情页显示箱 0，统计里却还占着一个词）。
+  static Future<void> _fixTakeEntry(Database db) async {
+    const broken = 'take';
+    const fixed = 'take advantage of';
+    const fixedMeaning = 'phr. 利用；欺骗；利用，占便宜，欺骗；占......的便宜';
+
+    final rows = await db.query(
+      'my_words',
+      columns: ['no', 'word', 'meaning_pdf'],
+      where: 'no = 257',
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final row = rows.first;
+    final word = ((row['word'] as String?) ?? '').trim();
+    final meaning = ((row['meaning_pdf'] as String?) ?? '').trim();
+    if (word != broken || !meaning.startsWith('advantage of')) return;
+
+    // onUpgrade 本身已经在事务里，这里不再开 transaction（嵌套会死锁）。
+    await db.update(
+      'my_words',
+      {
+        'word': fixed,
+        'word_key': fixed,
+        'phonetic': '',
+        'meaning_pdf': fixedMeaning,
+        'meaning_ecdict': '',
+      },
+      where: 'no = 257',
+    );
+    // 记录/自加词/近义词都按 word_key 串，一起搬过去。
+    for (final table in ['study_record', 'user_added_words', 'synonyms']) {
+      await db.delete(table, where: 'word_key = ?', whereArgs: [fixed]);
+      await db.update(
+        table,
+        {'word_key': fixed},
+        where: 'word_key = ?',
+        whereArgs: [broken],
+      );
     }
   }
 

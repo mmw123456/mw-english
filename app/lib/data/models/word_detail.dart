@@ -1,3 +1,5 @@
+import 'word_example.dart';
+
 /// 词条详情页用的模型。
 ///
 /// 一个词条可能来自三处，详情页要能同时说清「它在哪」：
@@ -23,6 +25,7 @@ class WordDetail {
     required this.forms,
     required this.synonyms,
     required this.nearWords,
+    this.examples = const [],
   });
 
   /// 小写形式，所有表关联都靠它。
@@ -71,6 +74,11 @@ class WordDetail {
 
   /// 形近词，按编辑距离排序。
   final List<NearWord> nearWords;
+
+  /// 真实例句（v0.12.0），来自 Tatoeba。没有就是空表，界面显示「暂无例句」。
+  ///
+  /// 只有 188 个词有；不建表、不落库，读的是 `assets/data/examples.json`。
+  final List<WordExample> examples;
 
   bool get inWorkbook => no != null;
   bool get inMyList => inWorkbook || isAdded;
