@@ -7,6 +7,7 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/settings_dao.dart';
+import 'deepseek_key_card.dart';
 
 /// 纸面卡：与详情页 `_paperCard` 同一套（比纸亮一点 + 0.5px 描边）。
 const BoxDecoration _paperCard = BoxDecoration(
@@ -141,6 +142,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     onChanged: _saveAutoSpeak,
                   ),
                 ),
+                const SizedBox(height: 20),
+                const _GroupLabel('阅读'),
+                const _SettingsCard(child: DeepSeekKeyCard()),
                 const SizedBox(height: 20),
                 const _GroupLabel('其他'),
                 const _SettingsCard(

@@ -35,7 +35,8 @@ class AppDatabase {
   /// 3 = `study_record` 增加 `started` / `retest` / `peak_box`（v0.5.0）。
   /// 4 = 增加 `daily_stat` 按天完成日志（v0.7.4，热力图用）。
   /// 5 = `user_added_words` 增加 `meaning` / `batch_id`，新增 `import_batch`（v0.9.0）。
-  static const int _schemaVersion = 5;
+  /// 6 = 新增 `article` / `article_word`（v0.10.0，按词库生成文章）。
+  static const int _schemaVersion = 6;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -233,6 +234,48 @@ class AppDatabase {
         skipped     INTEGER NOT NULL DEFAULT 0
       )
     ''');
+
+    // 生成的文章（v0.10.0）。
+    //
+    // - `body` 存**原文**，目标词仍是 `**word**` 标记：渲染时再解析成加粗，
+    //   而不是存一段 HTML / 一堆 span。好处是同一个字段既能显示、又能重新统计词数。
+    // - `target_words` 是 JSON 数组 `[{"w":"abandon","pos":"v.","zh":"放弃"}]`，
+    //   只给详情页的单词表用；判定「哪些词该加粗」仍然看 body 里的标记。
+    // - `rare_ratio` 是生成时算好的生词率（0.031 = 3.1%），存下来是为了列表直接显示，
+    //   不用每次重算（重算要再查一遍 43,350 词词典）。
+    // - `read_at` 为 null 即未读。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS article(
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        title        TEXT NOT NULL,
+        body         TEXT NOT NULL,
+        target_words TEXT NOT NULL,
+        word_count   INTEGER NOT NULL,
+        rare_ratio   REAL NOT NULL DEFAULT 0,
+        model        TEXT NOT NULL DEFAULT '',
+        created_at   INTEGER NOT NULL,
+        read_at      INTEGER
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_article_at ON article(created_at)',
+    );
+
+    // 哪些词已经被哪篇文章用过（v0.10.0）。
+    //
+    // 这是「进度自动管理、不重复」的**硬保证**：取下一篇的目标词时，
+    // 直接排除在这张表里出现过的 word_key。不靠游标计数——游标一旦算错
+    // （比如用户中途斩了词、或补了自加词）就会漏词或重词，而这张表不会。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS article_word(
+        article_id INTEGER NOT NULL,
+        word_key   TEXT NOT NULL,
+        PRIMARY KEY(article_id, word_key)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_article_word ON article_word(word_key)',
+    );
 
     await db.insert(
       'settings',

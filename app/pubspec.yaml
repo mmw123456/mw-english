@@ -2,7 +2,7 @@ name: mw_english
 description: "MW English — 离线背单词 App"
 publish_to: 'none'
 
-version: 0.9.0+26
+version: 0.10.0+27
 
 environment:
   sdk: ^3.14.0
@@ -19,6 +19,10 @@ dependencies:
   xml: ^7.1.0
   ffi: ^2.2.0
   file_selector: ^1.1.0
+  # 只有「生成文章」这一处联网：调 DeepSeek。学习数据全本地。
+  http: ^1.5.0
+  # DeepSeek Key 加密存（Android Keystore），不许明文落 shared_preferences
+  flutter_secure_storage: ^9.2.4
 
 dev_dependencies:
   flutter_test:

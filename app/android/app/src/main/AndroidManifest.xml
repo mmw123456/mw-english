@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- v0.10.0 加：只给「生成文章」调 DeepSeek 用。
+         学习数据（词库、学习记录、文章、Key）全部只存本机，不上传。
+         v0.9.0 及之前是纯离线 App，release 清单里没有这一条。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="MW English"
         android:name="${applicationName}"
