@@ -47,7 +47,7 @@ class DetailDao {
 
     final starRows = await db.query(
       'study_record',
-      columns: ['starred', 'box', 'started'],
+      columns: ['starred', 'box', 'started', 'killed'],
       where: 'word_key = ?',
       whereArgs: [key],
       limit: 1,
@@ -63,6 +63,8 @@ class DetailDao {
     final forms = parseExchange((dic?['exchange'] as String?) ?? '');
     final record = starRows.isEmpty ? null : starRows.first;
     final started = ((record?['started'] as int?) ?? 0) == 1;
+    // 学习池 = 820 + 自加词（v0.8.0，决策 107）。纯词典词不在池里，没有箱位。
+    final inPool = my != null || addedRows.isNotEmpty;
 
     return WordDetail(
       wordKey: key,
@@ -84,10 +86,11 @@ class DetailDao {
       tag: ((my?['tag'] as String?) ?? (dic?['tag'] as String?) ?? '').trim(),
       collins: (dic?['collins'] as int?) ?? ((my?['collins'] as int?) ?? 0),
       no: my?['no'] as int?,
-      // 箱位只对 820 词表里的词有意义：自加词与纯词典词不进调度，给 null。
-      // 星标空壳（started = 0）还没开学，按箱 0 算。
-      box: my == null ? null : (started ? (record?['box'] as int? ?? 0) : 0),
+      // 箱位对学习池里的词都有意义：820 词与自加词都进调度，没学过按箱 0。
+      // 星标空壳（started = 0）还没开学，也按箱 0 算；纯词典词给 null。
+      box: inPool ? (started ? (record?['box'] as int? ?? 0) : 0) : null,
       isAdded: addedRows.isNotEmpty,
+      killed: ((record?['killed'] as int?) ?? 0) == 1,
       starred: ((record?['starred'] as int?) ?? 0) == 1,
       forms: forms,
       synonyms: await _loadSynonyms(db, key),
@@ -247,12 +250,30 @@ class DetailDao {
   }
 
   /// 从自加词里移除。820 词本来就不能从这里删。
+  ///
+  /// v0.8.0：自加词进调度后，移除它等于把它移出学习池，所以连同
+  /// `study_record` 一起删 —— 不删的话它已经不在池里，却还会占着箱位，
+  /// 首页色带的「已进箱」和池子总数会对不上。`daily_stat` 是历史完成记录，
+  /// 保留不动（那天确实学过这个词）。
   Future<void> removeFromMyList(String wordKey) async {
     final db = await AppDatabase.open();
+    final key = wordKey.trim().toLowerCase();
+    final inBook = Sqflite.firstIntValue(await db.rawQuery(
+          'SELECT COUNT(*) FROM my_words WHERE word_key = ?',
+          [key],
+        )) ??
+        0;
     await db.delete(
       'user_added_words',
       where: 'word_key = ?',
-      whereArgs: [wordKey.trim().toLowerCase()],
+      whereArgs: [key],
     );
+    if (inBook == 0) {
+      await db.delete(
+        'study_record',
+        where: 'word_key = ?',
+        whereArgs: [key],
+      );
+    }
   }
 }

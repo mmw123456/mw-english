@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_signals.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/press_scale.dart';
+import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import 'box_band.dart';
@@ -27,9 +29,13 @@ class _StudyPageState extends State<StudyPage>
     with AutomaticKeepAliveClientMixin {
   static const _studyDao = StudyDao();
   static const _wordDao = WordDao();
+  static const _settings = SettingsDao();
 
   TodayStats _stats = TodayStats.empty;
   int _myCount = 0;
+
+  /// 自加词数（v0.8.0）。「全部词汇」= 820 + 自加词（决策 107）。
+  int _addedCount = 0;
   int _dayNumber = 0;
 
   /// 按天完成量（热力图用）。key 是 `yyyy-MM-dd`，只含 v0.7.4 之后的天。
@@ -49,8 +55,19 @@ class _StudyPageState extends State<StudyPage>
   @override
   void initState() {
     super.initState();
+    AppSignals.settingsChanged.addListener(_onSettingsChanged);
     _load();
   }
+
+  @override
+  void dispose() {
+    AppSignals.settingsChanged.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  /// 设置页改了每日目标 / 遮盖 / 朗读后重读。首页的环、状态行与配额
+  /// 都从库里算，重读一次就全部跟上（决策 110）。
+  void _onSettingsChanged() => _load();
 
   Future<void> _load() async {
     try {
@@ -66,6 +83,7 @@ class _StudyPageState extends State<StudyPage>
         _studyDao.dailyTotals(from: from, to: now),
         _studyDao.studyStreak(),
         _studyDao.boxCounts(),
+        _settings.addedCount(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -75,6 +93,7 @@ class _StudyPageState extends State<StudyPage>
         _dayTotals = results[3] as Map<String, DayTotal>;
         _streak = results[4] as int;
         _boxCounts = results[5] as Map<int, int>;
+        _addedCount = results[6] as int;
         _loading = false;
       });
     } catch (_) {
@@ -158,7 +177,7 @@ class _StudyPageState extends State<StudyPage>
                 _StatsRow(
                   dayNumber: _dayNumber,
                   mastered: _stats.mastered,
-                  total: _myCount,
+                  total: _myCount + _addedCount,
                 ),
                 const SizedBox(height: 20),
                 // 学习足迹（v0.7.4）：数据区连成一片，规则说明沉底。

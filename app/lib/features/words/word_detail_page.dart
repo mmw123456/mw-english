@@ -6,6 +6,7 @@ import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
+import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/word_detail.dart';
 import '../../data/morphology/root_whitelist.dart';
@@ -62,6 +63,7 @@ class WordDetailPage extends StatefulWidget {
 class _WordDetailPageState extends State<WordDetailPage> {
   static const _dao = DetailDao();
   static const _settings = SettingsDao();
+  static const _studyDao = StudyDao();
 
   WordDetail? _detail;
   String? _error;
@@ -119,6 +121,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
         no: d.no,
         box: d.box,
         isAdded: d.isAdded,
+        killed: d.killed,
         starred: next,
         forms: d.forms,
         synonyms: d.synonyms,
@@ -166,6 +169,57 @@ class _WordDetailPageState extends State<WordDetailPage> {
     await _dao.removeFromMyList(d.wordKey);
     if (!mounted) return;
     _toast('已从我的词表移除');
+    _load();
+  }
+
+  /// 斩词（v0.8.0）：移出学习与复习队列，词库保留，可在词库「已斩」里恢复。
+  /// 与「不认识」区分：不认识是答错、进当日重测；斩是彻底移出队列。
+  Future<void> _confirmKill() async {
+    final d = _detail;
+    if (d == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('斩掉这个词？'),
+        content: Text(
+          '「${d.word}」会移出学习与复习队列，词库里仍保留，'
+          '可在词库「已斩」里恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('斩词'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _studyDao.kill(d.wordKey);
+    } catch (_) {
+      if (mounted) _toast('斩词没写进库，稍后再试');
+      return;
+    }
+    if (!mounted) return;
+    _toast('已斩，可在词库「已斩」里恢复');
+    _load();
+  }
+
+  Future<void> _restore() async {
+    final d = _detail;
+    if (d == null) return;
+    try {
+      await _studyDao.restore(d.wordKey);
+    } catch (_) {
+      if (mounted) _toast('恢复没写进库，稍后再试');
+      return;
+    }
+    if (!mounted) return;
+    _toast('已恢复');
     _load();
   }
 
@@ -427,22 +481,29 @@ class _WordDetailPageState extends State<WordDetailPage> {
               const SizedBox(width: 12),
             ],
             _SpeakButton(onTap: () => _speak(d.word)),
-            const Spacer(),
-            // 箱位徽章（v0.7.7）：色点 + 墨字「箱 N」/「新词」，底色箱位色 15%。
-            // 只有 820 词表里的词才有箱位；自加词、词典词整块不出现。
-            if (box != null) ...[
-              BoxBadge(box: box),
-              const SizedBox(width: 6),
-            ],
-            if (d.inWorkbook)
-              _Tag(text: '#${d.no}'),
-            if (d.isAdded) ...[
-              const SizedBox(width: 6),
-              const _Tag(text: '自加'),
-            ] else if (!d.inWorkbook && d.no == null) ...[
-              const SizedBox(width: 6),
-              const _Tag(text: '词典'),
-            ],
+            const SizedBox(width: 10),
+            // 徽章与标签放 Wrap（v0.8.0）：自加词现在也有箱位，再加上
+            // 「已斩」标签，长音标 + 320 宽时一行放不下。Wrap 放不下就
+            // 换行，不裁字、不溢出。
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  // 箱位徽章（v0.7.7）：色点 + 墨字「箱 N」/「新词」，底色箱位色 15%。
+                  // v0.8.0：学习池（820 + 自加）里的词都有箱位；纯词典词整块不出现。
+                  if (box != null) BoxBadge(box: box),
+                  if (d.inWorkbook) _Tag(text: '#${d.no}'),
+                  if (d.isAdded)
+                    const _Tag(text: '自加')
+                  else if (!d.inWorkbook && d.no == null)
+                    const _Tag(text: '词典'),
+                  if (d.killed) const _Tag(text: '已斩'),
+                ],
+              ),
+            ),
           ],
         ),
       ],
@@ -501,25 +562,38 @@ class _WordDetailPageState extends State<WordDetailPage> {
   }
 
   Widget _actionButton(WordDetail d) {
-    if (d.inWorkbook) {
-      return _WideButton(
-        label: '已在词表',
-        icon: Icons.check_rounded,
-        enabled: false,
-        onTap: null,
-      );
-    }
-    if (d.isAdded) {
-      return _WideButton(
-        label: '已加入 · 点此移除',
-        icon: Icons.bookmark_remove_outlined,
-        onTap: _removeFromList,
-      );
-    }
-    return _WideButton(
-      label: '加入我的词表',
-      icon: Icons.bookmark_add_outlined,
-      onTap: _addToList,
+    final primary = d.inWorkbook
+        ? const _WideButton(
+            label: '已在词表',
+            icon: Icons.check_rounded,
+            enabled: false,
+            onTap: null,
+          )
+        : d.isAdded
+            ? _WideButton(
+                label: '已加入 · 点此移除',
+                icon: Icons.bookmark_remove_outlined,
+                onTap: _removeFromList,
+              )
+            : _WideButton(
+                label: '加入我的词表',
+                icon: Icons.bookmark_add_outlined,
+                onTap: _addToList,
+              );
+
+    // 斩词入口只在学习池里的词上出现（820 + 自加）。纯词典词本来就不在
+    // 队列里，给它「斩」没有意义。
+    if (!d.inMyList) return primary;
+    return Column(
+      children: [
+        primary,
+        const SizedBox(height: 12),
+        _WideButton(
+          label: d.killed ? '已斩 · 点此恢复' : '斩词（不再出现）',
+          icon: d.killed ? Icons.undo_rounded : Icons.block_rounded,
+          onTap: d.killed ? _restore : _confirmKill,
+        ),
+      ],
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
+import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
 import '../../data/models/study_card.dart';
@@ -98,9 +99,15 @@ class _StudySessionPageState extends State<_StudySessionView> {
   /// 整条队列），所以这里只需要不重播动画。
   bool _entrance = true;
 
-  /// 已经自动读过词的队列下标。一张卡只自动读一次 —— 从详情页回来、
+  /// 已经自动读过词的队列位置。一张卡只自动读一次 —— 从详情页回来、
   /// 页面重建、旋转屏幕都不重读；手动点「发音」不受这个集合限制。
-  final Set<int> _spokenIndexes = <int>{};
+  ///
+  /// v0.8.0：从「下标」改成「下标 + 词」的组合键。斩词会把当前卡从队列里
+  /// 摘掉，同一个下标换成下一张卡；只记下标会让下一张卡漏读。
+  final Set<String> _spokenCards = <String>{};
+
+  /// 自动朗读开关（v0.8.0 设置页）。默认开；读设置失败按开处理。
+  bool _autoSpeakEnabled = true;
 
   int _newDone = 0;
   int _reviewDone = 0;
@@ -127,9 +134,19 @@ class _StudySessionPageState extends State<_StudySessionView> {
       final session = injected != null
           ? injected()
           : await _dao.buildSession(onlyReview: widget.onlyReview);
+      // 测试注入会话时不读库（测试环境没有 sqflite），自动朗读保持默认开。
+      var autoSpeak = true;
+      if (injected == null) {
+        try {
+          autoSpeak = await const SettingsDao().autoSpeak();
+        } catch (_) {
+          // 读设置失败不拦学习，按默认开。
+        }
+      }
       if (!mounted) return;
       setState(() {
         _session = session;
+        _autoSpeakEnabled = autoSpeak;
         _queue
           ..clear()
           ..addAll(session.cards);
@@ -228,6 +245,68 @@ class _StudySessionPageState extends State<_StudySessionView> {
     }
   }
 
+  /// 斩词（v0.8.0）：移出学习与复习队列，词库保留，可在词库「已斩」里恢复。
+  ///
+  /// 与「不认识」区分：不认识按答错记（降箱 + 当日重测 + 进详情），
+  /// 斩是直接撤出队列，不算对也不算错。
+  Future<void> _tapKill() async {
+    final card = _card;
+    if (card == null || _busy) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('斩掉这个词？'),
+        content: Text(
+          '「${card.word}」会移出学习与复习队列，词库里仍保留，'
+          '可在词库「已斩」里恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('斩词'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    _busy = true;
+    try {
+      await _dao.kill(card.wordKey);
+    } catch (_) {
+      _busy = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('斩词没写进库，稍后再试')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    _dropWord(card.wordKey);
+  }
+
+  /// 把这个词从当前队列里全部摘掉（斩词用）。
+  ///
+  /// 当前卡和之后的重测卡一起删：已经斩了就不该在同一场会话里再出现。
+  /// 当前下标不动 —— 删掉当前卡后，同一个下标正好是下一张。
+  void _dropWord(String wordKey) {
+    if (!mounted) return;
+    setState(() {
+      _queue.removeWhere((c) => c.wordKey == wordKey);
+      _progress = CardProgress();
+      _busy = false;
+      _entrance = false;
+      if (_index > _queue.length) _index = _queue.length;
+    });
+    _autoSpeak();
+  }
+
   Future<void> _requeue(StudyCard card) async {
     final times = _requeued[card.wordKey] ?? 0;
     if (times >= 2) return;
@@ -253,20 +332,16 @@ class _StudySessionPageState extends State<_StudySessionView> {
   /// 进详情整页，出来就下一张 —— 「下一个」按钮和系统返回键都只是关掉
   /// 详情页，由这里统一推进，所以按返回键退出详情也不会卡在同一张卡上。
   /// v0.6.1 去掉了上滑触发（详情页内容照常滚动）。
+  ///
+  /// v0.8.0：详情页里可能把词斩了。斩了就撤卡，不推进到下一张。
   Future<void> _openDetailThenNext(StudyCard card) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => WordDetailPage(
-          wordKey: card.wordKey,
-          showNext: true,
-          // 从学习会话进来：中文直接显示，不遮盖。答错/不认识之后正是需要
-          // 立刻看到意思的时候，这时再让人点一下才显示没有意义。
-          revealChinese: true,
-        ),
-      ),
-    );
+    final killed = await _openDetail(card.wordKey, showNext: true);
     if (!mounted) return;
-    _next();
+    if (killed) {
+      _dropWord(card.wordKey);
+    } else {
+      _next();
+    }
   }
 
   void _next() {
@@ -284,12 +359,14 @@ class _StudySessionPageState extends State<_StudySessionView> {
 
   /// 新卡出现就自动读一遍单词（新词 / 复习 / 重测都算）。
   ///
-  /// 只读一次：按队列下标记账，同一张卡不重复读。语音失败静默跳过 ——
-  /// 自动读是附加动作，没装英文引擎不该弹提示打断学习。
+  /// 只读一次：按「队列位置 + 词」记账，同一张卡不重复读；斩词后同一下标
+  /// 换成下一张，组合键不同，所以下一张照样会读。设置页关掉自动朗读时
+  /// 整个跳过。语音失败静默跳过 —— 自动读是附加动作，没装英文引擎不该
+  /// 弹提示打断学习。
   void _autoSpeak() {
     final card = _card;
-    if (card == null) return;
-    if (!_spokenIndexes.add(_index)) return;
+    if (card == null || !_autoSpeakEnabled) return;
+    if (!_spokenCards.add('$_index:${card.wordKey}')) return;
     unawaited(Speech.speak(card.word));
   }
 
@@ -302,13 +379,35 @@ class _StudySessionPageState extends State<_StudySessionView> {
     }
   }
 
-  void _openDetail(String wordKey) {
-    Navigator.of(context).push(
+  /// 进详情页，返回这个词是不是在详情页里被斩了。
+  ///
+  /// 不靠 pop 的返回值：系统返回键 pop 出来是 null，改用回库查 `killed`，
+  /// 两种退出方式都算得准。
+  Future<bool> _openDetail(String wordKey, {bool showNext = false}) async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        // 同样是从学习会话进的详情页，中文直接显示。
-        builder: (_) => WordDetailPage(wordKey: wordKey, revealChinese: true),
+        builder: (_) => WordDetailPage(
+          wordKey: wordKey,
+          showNext: showNext,
+          // 从学习会话进详情：中文直接显示，不遮盖。答错 / 不认识之后正是
+          // 需要立刻看到意思的时候，这时再让人点一下才显示没有意义。
+          revealChinese: true,
+        ),
       ),
     );
+    if (!mounted) return false;
+    try {
+      return await _dao.isKilled(wordKey);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 顶栏书本图标进的详情。斩了就把当前的卡从队列里撤掉。
+  Future<void> _openDetailFromTop(String wordKey) async {
+    final killed = await _openDetail(wordKey);
+    if (!mounted || !killed) return;
+    _dropWord(wordKey);
   }
 
   void _close() {
@@ -346,7 +445,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
                         // 答完之后这张卡马上就要走了，别再让人从这里进详情页，
                         // 否则会和 500ms 后自动跳转的详情页叠在一起。
                         onDetail: _card != null && !_progress.resolved
-                            ? () => _openDetail(_card!.wordKey)
+                            ? () => _openDetailFromTop(_card!.wordKey)
                             : null,
                       ),
                     ),
@@ -483,24 +582,39 @@ class _StudySessionPageState extends State<_StudySessionView> {
           ),
           const SizedBox(height: 8),
           _optionGrid(card),
-          // 「不认识」：全宽玻璃按钮，跟四个选项明显不是一类（v0.6.2）。
-          // 答对后隐藏；点错后保留，此时点了只跳详情页、不重复记错。
+          // 「不认识」与「斩词」并排，同款玻璃次按钮，跟四个选项明显不是一类。
+          // - 不认识（v0.6.2）：按首次答错记，然后进详情；答对后隐藏。
+          // - 斩词（v0.8.0）：确认一次，移出队列，词库保留，可在「已斩」恢复。
           if (!_progress.resolved) ...[
             const SizedBox(height: 20),
             _SpringIn(
-              key: ValueKey('unknown-${card.wordKey}'),
+              key: ValueKey('actions-${card.wordKey}'),
               animate: _entrance,
               delayMs: 190,
-              child: SizedBox(
-                width: double.infinity,
-                child: GlassSurface(
-                  onTap: _tapUnknown,
-                  minHeight: 48,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Center(
-                    child: Text('不认识', style: text.labelLarge),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GlassSurface(
+                      onTap: _tapUnknown,
+                      minHeight: 48,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: Text('不认识', style: text.labelLarge),
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GlassSurface(
+                      onTap: _tapKill,
+                      minHeight: 48,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: Text('斩词', style: text.labelLarge),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

@@ -13,7 +13,7 @@ import 'package:mw_english/features/words/words_page.dart';
 /// 断言取自需求原文，不从实现里抄：
 /// - 箱位 → 颜色七档：箱 0 墨 35% / 1 粉 / 2 紫 / 3 蓝 / 4 橙 / 5 深橙 / 6 薄荷
 /// - 色点一律 8px 实心圆，靠色相区分，不加描边
-/// - 词库行色点跟箱位走；自加词固定墨 35% 灰点
+/// - 词库行色点跟箱位走；自加词 v0.8.0 起也跟真实箱位走
 /// - 徽章 = 15% 淡底 + 色点 + 墨字，箱 0 写「新词」，不许白字
 /// - 色带段宽按词数占比，0 词段只留固定色标
 void main() {
@@ -109,11 +109,12 @@ void main() {
     }
   });
 
-  testWidgets('自加词行：固定墨 35% 灰点', (tester) async {
+  testWidgets('自加词行：色点跟真实箱位走（v0.8.0 起进调度）', (tester) async {
     await tester.pumpWidget(
       page(
         AddedRow(
           entry: dictEntry('zebra'),
+          box: 3,
           masked: false,
           revealed: false,
           onToggleMask: () {},
@@ -124,11 +125,11 @@ void main() {
     );
 
     final dot = find.byType(BoxDot);
-    expect(tester.widget<BoxDot>(dot).box, 0);
+    expect(tester.widget<BoxDot>(dot).box, 3);
     final box = tester.widget<Container>(
       find.descendant(of: dot, matching: find.byType(Container)),
     );
-    expect((box.decoration! as BoxDecoration).color, BoxColors.newWord);
+    expect((box.decoration! as BoxDecoration).color, boxColor(3));
   });
 
   testWidgets('箱位徽章：15% 淡底 + 色点 + 墨字，箱 0 写「新词」', (tester) async {

@@ -5,10 +5,12 @@ import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 
 import '../../app/app_defaults.dart';
 import '../db/app_database.dart';
+import '../models/killed_word.dart';
 import '../models/study_card.dart';
 import '../study/choice_options.dart';
 import '../study/leitner.dart';
 import '../study/word_lexicon.dart';
+import 'settings_dao.dart';
 
 /// 今日概况。学习页顶部卡片读这个。
 class TodayStats {
@@ -26,7 +28,7 @@ class TodayStats {
   /// 今天第一次进入学习的词数。
   final int newLearned;
 
-  /// 今天的新词配额。断档会被削减，所以不一定等于默认的 30。
+  /// 今天的新词配额。断档会被削减，所以不一定等于设置里的每日目标。
   final int newTarget;
 
   /// 到期该复习的词数（含当天重测，不含新词、不含已斩）。
@@ -170,36 +172,169 @@ class StudyDao {
 
   /// 每个箱位的词数（v0.7.7，首页色带用）。返回 0–[Leitner.topBox] 七档。
   ///
-  /// 箱 0 的口径是「还没进箱的词」：`my_words` 总数减去所有已进箱的。
-  /// 只算已进箱的会让新用户看到一条全空的色带，看不出「820 里还有多少没学」。
-  /// 自加词不进调度，也不计入。已斩的词不进任何一档。
+  /// v0.8.0 口径：**学习池 = 820 + 自加词**，箱 0 = 池里还没进箱的词
+  /// （没学过 + 答错退回 0 箱），已斩的词不进任何一档。
+  /// 只算已进箱的会让新用户看到一条全空的色带，看不出「池里还有多少没学」。
   Future<Map<int, int>> boxCounts() async {
     final db = await AppDatabase.open();
-    final total = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM my_words'),
-        ) ??
+    final total = Sqflite.firstIntValue(await db.rawQuery(
+          'SELECT (SELECT COUNT(*) FROM my_words) + '
+          '(SELECT COUNT(*) FROM user_added_words u WHERE NOT EXISTS '
+          '(SELECT 1 FROM my_words m WHERE m.word_key = u.word_key))',
+        )) ??
         0;
     final rows = await db.rawQuery(
       'SELECT box, COUNT(*) AS c FROM study_record '
       'WHERE started = 1 AND killed = 0 AND box > 0 GROUP BY box',
     );
+    final boxes = <int, int>{
+      for (final r in rows) (r['box'] as int): (r['c'] as int?) ?? 0,
+    };
+    return bandCountsFrom(
+      total: total,
+      boxes: boxes,
+      killed: await _killedCount(db),
+    );
+  }
 
+  /// [boxCounts] 的算法本体（纯函数，好单测）。
+  ///
+  /// [total] 是学习池词数（820 + 自加，已斩仍算在池里）；
+  /// [boxes] 是 `started = 1 AND killed = 0 AND box > 0` 的分档计数；
+  /// [killed] 是已斩词数。已斩的词既不进 1–6 箱，也不退回箱 0。
+  @visibleForTesting
+  static Map<int, int> bandCountsFrom({
+    required int total,
+    required Map<int, int> boxes,
+    required int killed,
+  }) {
     final counts = <int, int>{for (var b = 0; b <= Leitner.topBox; b++) b: 0};
     var placed = 0;
-    for (final r in rows) {
-      final box = (r['box'] as int).clamp(1, Leitner.topBox);
-      final c = (r['c'] as int?) ?? 0;
-      counts[box] = (counts[box] ?? 0) + c;
-      placed += c;
-    }
-    counts[0] = (total - placed).clamp(0, total);
+    boxes.forEach((box, count) {
+      if (box <= 0 || count <= 0) return;
+      final b = box.clamp(1, Leitner.topBox);
+      counts[b] = (counts[b] ?? 0) + count;
+      placed += count;
+    });
+    counts[0] = (total - placed - killed).clamp(0, total);
     return counts;
   }
 
-  /// 已斩（不再出现）的词数。
-  Future<int> killedCount() async {    final db = await AppDatabase.open();
-    final rows = await db.rawQuery('SELECT COUNT(*) FROM study_record WHERE killed = 1');
+  /// 已斩（不再出现）的词数。只算学习池里的词。
+  Future<int> killedCount() async {
+    final db = await AppDatabase.open();
+    return _killedCount(db);
+  }
+
+  static Future<int> _killedCount(Database db) async {
+    final rows = await db.rawQuery('''
+      SELECT COUNT(*) FROM study_record r
+      WHERE r.killed = 1 AND (
+        EXISTS (SELECT 1 FROM my_words m WHERE m.word_key = r.word_key)
+        OR EXISTS (SELECT 1 FROM user_added_words u WHERE u.word_key = r.word_key)
+      )
+    ''');
     return Sqflite.firstIntValue(rows) ?? 0;
+  }
+
+  /// 「已斩」列表（v0.8.0）。词库页的分组读这个。
+  ///
+  /// 释义优先取 820 词的单词本原文，自加词 / 词典词取 `words.translation`。
+  Future<List<KilledWord>> killedWords() async {
+    final db = await AppDatabase.open();
+    final rows = await db.rawQuery('''
+      SELECT r.word_key,
+             COALESCE(m.word, w.word, r.word_key) AS word,
+             COALESCE(NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
+             COALESCE(NULLIF(m.meaning_pdf, ''), w.translation, '') AS meaning,
+             CASE WHEN m.word_key IS NULL THEN 0 ELSE 1 END AS in_book,
+             CASE WHEN u.word_key IS NULL THEN 0 ELSE 1 END AS added,
+             r.box
+      FROM study_record r
+      LEFT JOIN my_words m ON m.word_key = r.word_key
+      LEFT JOIN user_added_words u ON u.word_key = r.word_key
+      LEFT JOIN words w ON w.word = r.word_key
+      WHERE r.killed = 1 AND (
+        m.word_key IS NOT NULL OR u.word_key IS NOT NULL
+      )
+      ORDER BY r.word_key ASC
+    ''');
+    return rows
+        .map((r) => KilledWord(
+              wordKey: r['word_key'] as String,
+              word: (r['word'] as String?) ?? (r['word_key'] as String),
+              phonetic: (r['phonetic'] as String?) ?? '',
+              meaning: (r['meaning'] as String?) ?? '',
+              inWorkbook: ((r['in_book'] as int?) ?? 0) == 1,
+              isAdded: ((r['added'] as int?) ?? 0) == 1,
+              box: (r['box'] as int?) ?? 0,
+            ))
+        .toList();
+  }
+
+  /// 斩：移出学习与复习队列，词库保留（v0.8.0）。
+  ///
+  /// 只动 `killed` 标记，箱位 / 到期 / 连对都不改 —— 恢复时回原箱，不从头学。
+  /// 没学过的词（包括纯星标空壳）也补一条空壳再标斩，否则「已斩」列表里
+  /// 没有它的词形数据。
+  Future<void> kill(String wordKey) async {
+    final db = await AppDatabase.open();
+    final key = wordKey.trim().toLowerCase();
+    final rows = await db.query(
+      'study_record',
+      columns: ['word_key'],
+      where: 'word_key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await db.insert(
+        'study_record',
+        {
+          'word_key': key,
+          'box': 0,
+          'due_at': now,
+          'first_seen_at': 0,
+          'starred': 0,
+          'killed': 1,
+          'started': 0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      return;
+    }
+    await db.update(
+      'study_record',
+      {'killed': 1},
+      where: 'word_key = ?',
+      whereArgs: [key],
+    );
+  }
+
+  /// 恢复：清掉斩标记，回到原来的箱 / 新词队列。
+  Future<void> restore(String wordKey) async {
+    final db = await AppDatabase.open();
+    await db.update(
+      'study_record',
+      {'killed': 0},
+      where: 'word_key = ?',
+      whereArgs: [wordKey.trim().toLowerCase()],
+    );
+  }
+
+  /// 这个词现在是不是已斩。会话页从详情页回来时用它判断要不要撤卡。
+  Future<bool> isKilled(String wordKey) async {
+    final db = await AppDatabase.open();
+    final rows = await db.query(
+      'study_record',
+      columns: ['killed'],
+      where: 'word_key = ?',
+      whereArgs: [wordKey.trim().toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    return ((rows.first['killed'] as int?) ?? 0) == 1;
   }
 
   /// 当前是学习的第几天。第一条学习记录那天算第 1 天，没有记录返回 0。
@@ -273,7 +408,14 @@ class StudyDao {
       }
     }
 
-    final quota = Leitner.quota(lastStudyAt: await _lastStudyAt(db), now: n);
+    // 基准目标读设置（默认 30，可在设置页调 10–50）。断档削减在
+    // `Leitner.quota` 里按这个基准算，所以改目标后配额真的跟着变。
+    final base = await const SettingsDao().dailyTarget();
+    final quota = Leitner.quota(
+      lastStudyAt: await _lastStudyAt(db),
+      now: n,
+      base: base,
+    );
     await db.delete(
       'settings',
       where: "key LIKE 'quota_%' AND key <> ?",
@@ -399,13 +541,35 @@ class StudyDao {
 
     var newRows = <Map<String, Object?>>[];
     if (remainingNew > 0) {
+      // 新词队列 = 820 里没学过的 + 自加词里没学过的（v0.8.0，决策 107）。
+      // 820 永远排在自加词前面；自加词之间按添加时间正序，先加的先学。
+      // 已斩的词不进队列 —— 包括「加了星标还没学」的空壳。
       newRows = await db.rawQuery(
         '''
-        SELECT m.word_key, m.word, m.phonetic, m.meaning_pdf, m.meaning_ecdict
-        FROM my_words m
-        LEFT JOIN study_record r ON r.word_key = m.word_key
-        WHERE r.word_key IS NULL OR r.started = 0
-        ORDER BY m.no ASC
+        SELECT * FROM (
+          SELECT m.word_key AS word_key, m.word AS word,
+                 m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
+                 m.meaning_ecdict AS meaning_ecdict,
+                 0 AS grp, m.no AS ord
+          FROM my_words m
+          LEFT JOIN study_record r ON r.word_key = m.word_key
+          WHERE (r.word_key IS NULL OR r.started = 0)
+            AND COALESCE(r.killed, 0) = 0
+          UNION ALL
+          SELECT w.word AS word_key, w.word AS word,
+                 w.phonetic AS phonetic, '' AS meaning_pdf,
+                 COALESCE(w.translation, '') AS meaning_ecdict,
+                 1 AS grp, u.added_at AS ord
+          FROM user_added_words u
+          JOIN words w ON w.word = u.word_key
+          LEFT JOIN study_record r ON r.word_key = u.word_key
+          WHERE (r.word_key IS NULL OR r.started = 0)
+            AND COALESCE(r.killed, 0) = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key
+            )
+        )
+        ORDER BY grp ASC, ord ASC
         LIMIT ?
         ''',
         [remainingNew],
@@ -632,15 +796,31 @@ class StudyDao {
   ///
   /// 会话页不自己复制旧卡的选项 —— 复制出来的选项位置和上一张一模一样，
   /// 记位置就能蒙对。这里回库重读、重算干扰项、重洗顺序。
+  ///
+  /// v0.8.0：自加词也进调度，所以不能只查 `my_words`。820 里没有的词
+  /// 从 `words` 取词形与 `translation` 当释义（与装配新词时同一口径）。
   Future<StudyCard?> rebuildCard(String wordKey) async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery(
       '''
-      SELECT m.word_key, m.word, m.phonetic, m.meaning_pdf, m.meaning_ecdict,
-             COALESCE(r.box, 0) AS box
-      FROM my_words m
-      LEFT JOIN study_record r ON r.word_key = m.word_key
-      WHERE m.word_key = ?
+      SELECT * FROM (
+        SELECT m.word_key AS word_key, m.word AS word,
+               m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
+               m.meaning_ecdict AS meaning_ecdict,
+               COALESCE(r.box, 0) AS box
+        FROM my_words m
+        LEFT JOIN study_record r ON r.word_key = m.word_key
+        WHERE m.word_key = ?1
+        UNION ALL
+        SELECT w.word AS word_key, w.word AS word,
+               w.phonetic AS phonetic, '' AS meaning_pdf,
+               COALESCE(w.translation, '') AS meaning_ecdict,
+               COALESCE(r.box, 0) AS box
+        FROM words w
+        LEFT JOIN study_record r ON r.word_key = w.word
+        WHERE w.word = ?1
+          AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = w.word)
+      )
       LIMIT 1
       ''',
       [wordKey],

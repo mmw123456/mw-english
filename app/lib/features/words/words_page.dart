@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_signals.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
@@ -12,6 +13,7 @@ import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
+import '../../data/models/killed_word.dart';
 import '../../data/models/word_entry.dart';
 import 'word_detail_page.dart';
 
@@ -47,7 +49,16 @@ class _WordsPageState extends State<WordsPage>
 
   /// 每个词的当前箱位（v0.7.7）。没学过的词不在表里 → 按箱 0 画灰点。
   /// 读失败时留空表，色点全部退成箱 0，不影响词库本身打开。
+  ///
+  /// v0.8.0：自加词也进调度，所以这张表同样适用于自加词；`AddedRow`
+  /// 不再固定画箱 0。
   Map<String, int> _boxOf = const {};
+
+  /// 已斩的词（v0.8.0）。词库保留，这里给一个可展开的分组 + 行内「恢复」。
+  List<KilledWord> _killed = const [];
+
+  /// 已斩分组是否展开。默认收起，不占词表空间。
+  bool _showKilled = false;
 
   /// 当前排序。三态循环，见 [_cycleOrder]。
   _OrderMode _order = _OrderMode.original;
@@ -70,14 +81,24 @@ class _WordsPageState extends State<WordsPage>
   @override
   void initState() {
     super.initState();
+    AppSignals.settingsChanged.addListener(_onSettingsChanged);
     _loadBase();
   }
 
   @override
   void dispose() {
+    AppSignals.settingsChanged.removeListener(_onSettingsChanged);
     _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// 设置页改了遮盖中文 / 每日目标后重读。遮盖是这一页的显示状态，
+  /// 目标不直接显示，但配额与箱位可能变，一起刷新不亏。
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    _loadBase();
+    if (_searching && _query.isNotEmpty) _runSearch(_query);
   }
 
   /// 划走再划回来不重建（v0.7.3）：搜索框内容、滚动位置、遮盖状态都在，
@@ -100,6 +121,11 @@ class _WordsPageState extends State<WordsPage>
       try {
         boxOf = await _studyDao.boxByWord();
       } catch (_) {}
+      // 已斩列表同理：读不到就整组不出现，不拦词库。
+      var killed = const <KilledWord>[];
+      try {
+        killed = await _studyDao.killedWords();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _myCount = counts[0];
@@ -109,6 +135,7 @@ class _WordsPageState extends State<WordsPage>
         _addedWords = added;
         _byAddedAt = words.reversed.toList();
         _boxOf = boxOf;
+        _killed = killed;
         _masked = masked;
         _loading = false;
         if (_order == _OrderMode.random) _shuffled = _shuffle(words);
@@ -279,6 +306,23 @@ class _WordsPageState extends State<WordsPage>
     return _searching ? _searchResult() : _browse();
   }
 
+  Future<void> _restoreKilled(KilledWord k) async {
+    try {
+      await _studyDao.restore(k.wordKey);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('恢复没写进库，稍后再试')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已恢复 ${k.word}'), duration: const Duration(seconds: 2)),
+    );
+    _loadBase();
+  }
+
   Widget _browse() {
     final myWords = switch (_order) {
       _OrderMode.original => _myWords,
@@ -291,14 +335,30 @@ class _WordsPageState extends State<WordsPage>
     final myOffset = addedFirst ? _addedWords.length : 0;
     final addedOffset = addedFirst ? 0 : myWords.length;
 
+    // 已斩分组（v0.8.0）紧跟在头部：一条可点的分组条，默认收起。
+    final hasKilled = _killed.isNotEmpty;
+    final killedRows = hasKilled && _showKilled ? _killed.length : 0;
+    final headCount = 1 + (hasKilled ? 1 : 0) + killedRows;
+
     return ListView.builder(
       // 底部 96 + 安全区：Tab 栏浮在内容上，最后一行别被挡住。
       padding: ShellPadding.scroll(context),
-      itemCount: myWords.length + _addedWords.length + 1,
+      itemCount: headCount + myWords.length + _addedWords.length,
       itemBuilder: (context, i) {
         if (i == 0) return _header();
+        if (hasKilled && i == 1) return _killedHeader();
+        if (hasKilled && _showKilled && i >= 2 && i < 2 + _killed.length) {
+          final k = _killed[i - 2];
+          return KilledRow(
+            entry: k,
+            masked: _masked,
+            revealed: _revealed.contains('k-${k.wordKey}'),
+            onToggleMask: () => _toggleReveal('k-${k.wordKey}'),
+            onRestore: () => _restoreKilled(k),
+          );
+        }
 
-        final j = i - 1;
+        final j = i - headCount;
         final mi = j - myOffset;
         if (mi >= 0 && mi < myWords.length) {
           final entry = myWords[mi];
@@ -315,6 +375,7 @@ class _WordsPageState extends State<WordsPage>
         final added = _addedWords[j - addedOffset];
         return AddedRow(
           entry: added,
+          box: _boxOf[added.word] ?? 0,
           masked: _masked,
           revealed: _revealed.contains('w-${added.word}'),
           onToggleMask: () => _toggleReveal('w-${added.word}'),
@@ -322,6 +383,55 @@ class _WordsPageState extends State<WordsPage>
           onRemove: () => _removeAdded(added.word, added.word),
         );
       },
+    );
+  }
+
+  /// 已斩分组条（v0.8.0）：点一下展开 / 收起，收起时不占词表空间。
+  Widget _killedHeader() {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        key: const ValueKey('killed-group'),
+        onTap: () => setState(() => _showKilled = !_showKilled),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceMuted,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.block_rounded,
+                  size: 15, color: AppColors.textTertiary),
+              const SizedBox(width: 8),
+              Text(
+                '已斩',
+                style: text.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textTertiary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${_killed.length} 词',
+                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              ),
+              const Spacer(),
+              Text(
+                _showKilled ? '收起' : '查看',
+                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              ),
+              Icon(
+                _showKilled ? Icons.expand_less : Icons.expand_more,
+                size: 16,
+                color: AppColors.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -409,6 +519,7 @@ class _WordsPageState extends State<WordsPage>
           for (final e in _hitAdded)
             AddedRow(
               entry: e,
+              box: _boxOf[e.word] ?? 0,
               masked: _masked,
               revealed: _revealed.contains('w-${e.word}'),
               onToggleMask: () => _toggleReveal('w-${e.word}'),
@@ -641,7 +752,8 @@ class WordRow extends StatelessWidget {
 
 /// 自加词的一行（v0.7.7 起公开，原因同 [WordRow]）。
 ///
-/// 自加词不进调度，行首固定一颗墨 35% 灰点，与箱 0 同一支。
+/// v0.8.0：自加词进同一套 Leitner 调度，箱位色点是**真实箱位**，
+/// 不再固定画箱 0 灰点（决策 107）。没学过 = 0，与 820 词同一支。
 class AddedRow extends StatelessWidget {
   const AddedRow({
     required this.entry,
@@ -650,6 +762,7 @@ class AddedRow extends StatelessWidget {
     required this.masked,
     required this.revealed,
     required this.onToggleMask,
+    this.box = 0,
     super.key,
   });
 
@@ -659,6 +772,9 @@ class AddedRow extends StatelessWidget {
   final bool masked;
   final bool revealed;
   final VoidCallback onToggleMask;
+
+  /// 当前箱位（v0.8.0）。没学过 = 0，画墨 35% 灰点。
+  final int box;
 
   @override
   Widget build(BuildContext context) {
@@ -673,10 +789,10 @@ class AddedRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(width: 34, child: Icon(Icons.bookmark_rounded, size: 12, color: AppColors.textTertiary)),
-            // 自加词不进调度，没有箱位 → 固定墨 35% 灰点，与箱 0 同一支。
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: BoxDot(box: 0),
+            // 自加词也进调度（v0.8.0），色点画真实箱位；没学过 = 箱 0 灰点。
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: BoxDot(box: box),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -712,6 +828,114 @@ class AddedRow extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 已斩的一行（v0.8.0）。公开原因同 [WordRow]：`WordsPage` 依赖 sqflite，
+/// widget 测试只能单独喂这一行。
+///
+/// 行首仍画箱位点：斩只改队列状态，不改箱位；恢复后回到原来的箱。
+class KilledRow extends StatelessWidget {
+  const KilledRow({
+    required this.entry,
+    required this.masked,
+    required this.revealed,
+    required this.onToggleMask,
+    required this.onRestore,
+    super.key,
+  });
+
+  final KilledWord entry;
+  final bool masked;
+  final bool revealed;
+  final VoidCallback onToggleMask;
+  final VoidCallback onRestore;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(
+            width: 34,
+            child: Icon(Icons.block_rounded,
+                size: 12, color: AppColors.textTertiary),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: BoxDot(box: entry.box),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        entry.word,
+                        style: text.titleSmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (entry.phonetic.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '/${entry.phonetic}/',
+                        style: text.labelSmall
+                            ?.copyWith(color: AppColors.textTertiary),
+                      ),
+                    ],
+                    if (entry.isAdded) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '自加',
+                        style: text.labelSmall?.copyWith(
+                          color: AppColors.textTertiary,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                _MeaningBlock(
+                  text: entry.meaning.replaceAll('\n', ' '),
+                  masked: masked,
+                  revealed: revealed,
+                  onToggle: onToggleMask,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            key: ValueKey('restore-${entry.wordKey}'),
+            onPressed: onRestore,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.textSecondary,
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            child: Text(
+              '恢复',
+              style: text.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }

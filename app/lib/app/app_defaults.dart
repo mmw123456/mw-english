@@ -1,12 +1,19 @@
 /// 应用级默认值。
 ///
-/// 这些值将来会由「我的 → 学习计划」设置页覆盖，存进 user.db 的 settings 表。
-/// 在设置页做出来之前，代码统一引用这里的常量，不要在页面里硬编码数字。
+/// 这些值里可被设置页覆盖的（每日新词目标、遮盖中文、自动朗读）存进
+/// user.db 的 settings 表，**运行时读设置，不读这里的常量**。这里只留
+/// 默认值和允许范围，别在页面里硬编码数字。
 class AppDefaults {
   const AppDefaults._();
 
-  /// 每日新词目标。用户 2026-11-25 定案从 20 改为 30。
+  /// 每日新词目标默认值。用户 2026-11-25 定案从 20 改为 30。
+  ///
+  /// v0.8.0 起可在设置页调（10–50），这里只是「没设过」时的默认。
   static const int dailyNewWordTarget = 30;
+
+  /// 每日新词目标的可调范围（v0.8.0 设置页）。
+  static const int minDailyNewWords = 10;
+  static const int maxDailyNewWords = 50;
 
   /// 每日待复习上限。超过上限的积压按天往后顺延，不堆在一天。
   static const int dailyReviewCap = 150;
