@@ -22,6 +22,7 @@ app/android/app/release/
 # ---- 原始数据与中间产物（体积大或可重新生成）----
 _source/ecdict.csv
 _source/tatoeba/
+_source/opus/
 _source/_probe*.sqlite
 _source/_fl.json
 _source/_doctor*.txt
