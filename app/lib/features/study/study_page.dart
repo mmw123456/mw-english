@@ -7,9 +7,11 @@ import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/press_scale.dart';
 import '../../data/dao/settings_dao.dart';
+import '../../data/dao/spelling_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../lookup/lookup_page.dart';
+import '../spelling/spelling_page.dart';
 import 'box_band.dart';
 import 'study_heatmap.dart';
 import 'study_session_page.dart';
@@ -31,6 +33,7 @@ class _StudyPageState extends State<StudyPage>
   static const _studyDao = StudyDao();
   static const _wordDao = WordDao();
   static const _settings = SettingsDao();
+  static const _spelling = SqlSpellingStore();
 
   /// 设置变了、或词库变了（导入）都走这一条：两个 ValueNotifier 合成一个监听，
   /// 免得 initState / dispose 里各挂两次。
@@ -52,6 +55,9 @@ class _StudyPageState extends State<StudyPage>
 
   /// 每个箱位的词数（v0.7.7 色带用）。箱 0 含还没进箱的 820 词。
   Map<int, int> _boxCounts = const {};
+
+  /// 今天能拼几个词（v0.13.0 拼写练习入口）。0 = 按钮置灰「今天没词可拼」。
+  int _spellCount = 0;
 
   bool _loading = true;
 
@@ -92,6 +98,7 @@ class _StudyPageState extends State<StudyPage>
         _studyDao.studyStreak(),
         _studyDao.boxCounts(),
         _settings.addedCount(),
+        _spelling.countToday(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -102,6 +109,7 @@ class _StudyPageState extends State<StudyPage>
         _streak = results[4] as int;
         _boxCounts = results[5] as Map<int, int>;
         _addedCount = results[6] as int;
+        _spellCount = results[7] as int;
         _loading = false;
       });
     } catch (_) {
@@ -130,6 +138,19 @@ class _StudyPageState extends State<StudyPage>
     );
     if (!mounted) return;
     // 查词页里可能加入了生词本 / 斩了词，配额与词数要重算。
+    _load();
+  }
+
+  /// 拼写练习（v0.13.0）。整页，不占新 Tab；不动认词学习流程。
+  ///
+  /// 拼写只读今天的词表、只写自己的成绩，所以回来后重读一次首页数据即可
+  /// （答题没变，变的可能只是别人在详情页斩了词）。
+  Future<void> _openSpelling() async {
+    if (_spellCount <= 0) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const SpellingPage()),
+    );
+    if (!mounted) return;
     _load();
   }
 
@@ -199,6 +220,13 @@ class _StudyPageState extends State<StudyPage>
                   onTap: _loading || _stats.dueReview == 0
                       ? null
                       : () => _start(onlyReview: true),
+                ),
+                const SizedBox(height: 4),
+                // 拼写练习（v0.13.0）：第二个文字入口，仍无玻璃 —— 首页只有
+                // 一个玻璃控件（v0.7.8 决策 102）这条不变。
+                SpellingLink(
+                  count: _loading ? -1 : _spellCount,
+                  onTap: _loading || _spellCount <= 0 ? null : _openSpelling,
                 ),
                 const SizedBox(height: 20),
                 _StatsRow(
@@ -463,6 +491,60 @@ class ReviewLink extends StatelessWidget {
           style: text.bodyMedium?.copyWith(
             fontWeight: FontWeight.w700,
             color: enabled ? AppColors.textSecondary : LiquidGlass.textDisabled,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 拼写练习入口（v0.13.0）。
+///
+/// 与 [ReviewLink] 同一档：文字按钮、无玻璃、16pt / 700。首页只留一个玻璃
+/// 控件（v0.7.8 决策 102），所以拼写入口不能做成第二个胶囊。
+/// 今天没词可拼时禁用，文案直接写「今天没词可拼」，点不进去 —— 不进空页面。
+///
+/// 公开类，理由同 [ReviewLink]：`StudyPage` 依赖 sqflite，widget 测试打不开库，
+/// 只能单独喂它。
+class SpellingLink extends StatelessWidget {
+  const SpellingLink({required this.count, required this.onTap, super.key});
+
+  /// 今天能拼几个词。负数 = 还在读库（先不喊「没词」）。
+  final int count;
+
+  final VoidCallback? onTap;
+
+  /// 按钮文案。读库中（负数）只写「拼写练习」，不先喊没词。
+  static String labelFor(int count) {
+    if (count < 0) return '拼写练习';
+    return count == 0 ? '今天没词可拼' : '拼写练习 · 今天 $count 词';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final enabled = onTap != null;
+    final color = enabled ? AppColors.textSecondary : LiquidGlass.textDisabled;
+
+    return Center(
+      child: TextButton.icon(
+        key: const ValueKey('spelling-link'),
+        onPressed: onTap,
+        icon: Icon(Icons.spellcheck, size: 18, color: color),
+        label: Text(
+          labelFor(count),
+          // T2 按钮文字：700（v0.7.9），与「只复习」同一档。
+          style: text.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.textSecondary,
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
           ),
         ),
       ),

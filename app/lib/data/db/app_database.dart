@@ -37,7 +37,8 @@ class AppDatabase {
   /// 5 = `user_added_words` 增加 `meaning` / `batch_id`，新增 `import_batch`（v0.9.0）。
   /// 6 = 新增 `article` / `article_word`（v0.10.0，按词库生成文章）。
   /// 7 = 修正 `my_words` 第 257 条 `take` → `take advantage of`（v0.12.0）。
-  static const int _schemaVersion = 7;
+  /// 8 = 新增 `spelling_round`（v0.13.0，听音拼写的每轮成绩）。
+  static const int _schemaVersion = 8;
 
   static Database? _db;
   static Future<Database>? _opening;
@@ -329,6 +330,24 @@ class AppDatabase {
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_article_word ON article_word(word_key)',
+    );
+
+    // 听音拼写的每轮成绩（v0.13.0）。
+    //
+    // 只记「哪一天、几题、对几题」，不记单词、不记错拼 —— 拼写不改六箱、
+    // 不动 streak、不动每日进度，这张表是它**唯一**的写入目标。
+    // `day` 用 `yyyy-MM-dd`（与 `daily_stat` 同一格式），以后要做趋势图直接分组。
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS spelling_round(
+        id      INTEGER PRIMARY KEY AUTOINCREMENT,
+        day     TEXT NOT NULL,
+        total   INTEGER NOT NULL,
+        correct INTEGER NOT NULL,
+        at      INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_spelling_day ON spelling_round(day)',
     );
 
     await db.insert(
