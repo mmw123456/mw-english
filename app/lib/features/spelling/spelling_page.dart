@@ -128,13 +128,16 @@ class _SpellingPageState extends State<SpellingPage> {
     unawaited(_say(item.spoken));
   }
 
+  /// 语音引擎不可用只提示一次：每题都弹会把整轮盖住。
+  bool _ttsWarned = false;
+
   Future<void> _say(String text) async {
     final ok = await _speak(text);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('这台手机没有可用的英文语音引擎')),
-      );
-    }
+    if (ok || !mounted || _ttsWarned) return;
+    _ttsWarned = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('这台手机没有可用的英文语音引擎')),
+    );
   }
 
   void _submit() {
@@ -266,10 +269,17 @@ class _SpellingPageState extends State<SpellingPage> {
           // T4 次要：400 / 墨 62%（字重与颜色两个维度，v0.7.9）。
           style: text.labelMedium?.copyWith(color: AppColors.textTertiary),
         ),
-        const Spacer(),
-        Text(
-          '拼错不影响六箱与进度',
-          style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+        const SizedBox(width: 12),
+        // 用 Expanded + 右对齐而不是 Spacer + Text：系统字号放大时右半边
+        // 会先省略，不会把这一行挤成 RenderFlex 溢出。
+        Expanded(
+          child: Text(
+            '拼错不影响六箱与进度',
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+          ),
         ),
       ],
     );
