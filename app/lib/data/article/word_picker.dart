@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart' show Database;
 
 import '../db/app_database.dart';
 import '../models/article.dart';
+import '../study/mastery.dart';
 
 /// 候选池里的一个词：词形 + 来源顺序 + 学习状态 + 释义。
 class PoolWord {
@@ -30,8 +31,9 @@ class PoolWord {
   /// 词书本义（`meaning_pdf` 优先，退而 `meaning_ecdict`）。
   final String meaning;
 
-  /// 已掌握：箱位 ≥5 或连对 ≥3（决策 117）。
-  bool get mastered => box >= 5 || streak >= 3;
+  /// 已掌握：箱位 ≥5 或连对 ≥3（决策 117）。v0.14.0 起口径写在 [Mastery]
+  /// 一处 —— 统计页、学习页、我的页用的是同一个门槛，不再各处自己写数。
+  bool get mastered => Mastery.of(box, streak);
 
   /// 词性从释义开头提（820 的 `pos` 列是空的，词性都写在释义里）。
   String get pos {

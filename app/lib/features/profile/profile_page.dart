@@ -7,6 +7,7 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/settings_dao.dart';
+import '../stats/stats_page.dart';
 import 'settings_page.dart';
 
 /// 版本行文案（版本号跟 pubspec 走）。
@@ -15,7 +16,7 @@ import 'settings_page.dart';
 /// 出来（猜错比慢一帧更糟）。探测完才补 `· 真折射开` / `· 玻璃回落`。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.13.0 (2030)';
+  const base = '0.14.0 (2031)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }
@@ -76,6 +77,13 @@ class _ProfilePageState extends State<ProfilePage>
     );
     if (!mounted) return;
     _loadTarget();
+  }
+
+  /// v0.14.0：学习统计（整页，不占新 Tab）。
+  Future<void> _openStats() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const StatsPage()),
+    );
   }
 
   /// 和 [GlassSurface] 读同一份状态：后端支不支持 `ImageFilter.shader`
@@ -141,6 +149,12 @@ class _ProfilePageState extends State<ProfilePage>
             title: '设置',
             value: '每日 $_target 词',
             onTap: _openSettings,
+          ),
+          _Tile(
+            icon: Icons.insights_outlined,
+            title: '学习统计',
+            value: '查看',
+            onTap: _openStats,
           ),
           const _Tile(icon: Icons.timeline, title: '复习节奏', value: 'Leitner 六箱'),
           const SizedBox(height: 20),

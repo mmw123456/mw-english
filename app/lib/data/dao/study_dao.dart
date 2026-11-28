@@ -9,6 +9,7 @@ import '../models/killed_word.dart';
 import '../models/study_card.dart';
 import '../study/choice_options.dart';
 import '../study/leitner.dart';
+import '../study/mastery.dart';
 import '../study/word_lexicon.dart';
 import 'settings_dao.dart';
 
@@ -41,6 +42,11 @@ class TodayStats {
   final int totalLearned;
 
   /// 已掌握：箱位到顶（30 天间隔）且未斩。
+  ///
+  /// v0.14.0 起口径统一到 [Mastery]（箱位 ≥5 **或** 连对 ≥3，且未斩）：
+  /// 之前这里只按 `box >= 5`，与文章取词（决策 117）差一个连对口径，
+  /// 同一个 App 里会显示两个「已掌握」。现在 SQL 从 [Mastery.sqlWhere] 来，
+  /// 学习页 / 我的页 / 统计页 / 文章取词四处同一个数。
   final int mastered;
 
   /// 距上次学习隔了几个自然日。
@@ -134,9 +140,7 @@ class StudyDao {
         0;
 
     final mastered = Sqflite.firstIntValue(await db.rawQuery(
-              'SELECT COUNT(*) FROM study_record '
-              'WHERE started = 1 AND killed = 0 AND box >= ?',
-              [Leitner.topBox],
+              'SELECT COUNT(*) FROM study_record WHERE ${Mastery.sqlWhere}',
             )) ??
         0;
 

@@ -81,6 +81,14 @@ void main() {
     final expected = GlassRefraction.supported
         ? '$base · 真折射开'
         : '$base · 玻璃回落';
+    // v0.14.0：我的页多了一行「学习统计」，版本行被推到折叠线以下。
+    // ListView 只建可见项，先滚到它再断言（不是产品问题，是 800×600 的默认画布）。
+    await tester.scrollUntilVisible(
+      find.text('版本'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text(expected), findsOneWidget);
     expect(find.text('版本'), findsOneWidget);
   });
