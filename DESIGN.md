@@ -492,3 +492,48 @@ v0.7.9 只调字重与次要字颜色，不动字号、布局、逻辑、数据�
   - `check_v078.py` **65 PASS / 14 FAIL**：其中 3 条同为注释触发，另 11 条是发版时就有的版本号 / 白名单 / 有意超越断言。
   - 两边都没有行为回归 —— 5 处改动全部是注释文字，`flutter analyze` 0 issue。
 - 发版写进项目日志，注明 versionName / versionCode；出包后核对二进制版本号，不只看文件名 —— 三份 APK 都查，展示和日志写 arm64 的值。
+
+## 16. v0.15.0（Phase 1）演进记录
+
+> 本节为增量追加，不覆盖上文 v0.14.0 及以前的历史设计结论。
+
+### 16.1 视觉：A + D 双色日间/夜间（显式超越 `check_theme_v070.py` 禁 `dark` 旧断言）
+
+- **日间 A（纸墨液态玻璃，默认）**：底 `#F3F2EE` / 卡 `#FAF9F5` / 墨 `#0B0C10` / 次墨 70% / 进度橙 `#E8490F`；主按钮采用 **12% 橙 tint 玻璃 + 墨字**（禁橙底白字 3.90:1）。
+- **夜间 D（静谧暗墨专注，设置页切换）**：底 `#0F1115` / 卡 `#181B22` / 纸白 `#ECEAE4` / 次字 `#A8ADB8` / 琥珀橙 `#FF7847`；主按钮采用 **`#FF7847` 底 + 深墨字 `#0F1115`**（禁白字 2.62:1）。
+- 通过 `AppPalette` `ThemeExtension` 与 `AppColors.of(context)` 统一供电；仅保留本地全量 `NotoSansSC` 400/700 OTF（`w400`/`w700`、最小字号 `12px`、零外链字体）；保留七档色点语义与安静蓝阶热力图（无断签惩罚、无红字欠债倒计时）。
+- 历史门禁 `check_theme_v070.py` 中的「禁 `AppTheme.dark`」及写死日间静态色的 6 条旧断言已被 `_source/check_v150.py` 显式超越，历史脚本留档不改。
+
+### 16.2 学习引擎：主动回忆默认 + 纯听音盲测 + FSRS-6
+
+- **默认学习模式**：无选项主动回忆翻卡（`StudyMode.recall`），翻面后展示释义/首条例句/易混提醒与 4 档 FSRS 自评（`忘记` / `模糊` / `认识` / `熟知`）；原四选一保留为副练习（`StudyMode.choice`）。
+- **纯听音盲测**：独立页面 `BlindListenPage`，揭晓前隐藏英文与中文，支持 1–5 秒停顿与重播；采用**分块口音（Blocked Accent）**——单轮整组固定 1 种口音（`美音 en-US` / `英音 en-GB`，可手动切换、换组再换），禁用逐题随机切换；未听出标记 `audio_miss = 1` 并累计次数，归入词库「听觉漏词」筛选。
+- **FSRS-6 调度**（`fsrs: ^2.0.1`，MIT）：schema `8 → 9`，全库 `DateTime` 强 UTC；`cardFromMap` 兼容 `int`/`double` 数值；`leitner_box` 保留只读 `legacy_box` 快照，按 Box 1–6 → `stability = [1, 2, 4, 7, 15, 30]` 迁移。
+- **逾期阻尼与双阈值防沉迷**：超期 `> 7` 天按 `dueUtc + 7d` 计算阻尼间隔，再锚定回真实 `nowUtc`；当日累计学习满 **`20` 分钟温和提醒**（提示可随时收尾留给真实输入与产出，不锁新词），满 **`35` 分钟硬熔断**（超额新词目标归零，仅保留复习）。
+
+### 16.3 词库分层、双队列配比、熟词快筛与快照备份
+
+- **1,304 词分层资产**：`app/assets/data/ielts_tiers.json` 由 `_source/build_ielts_tiers.py` 从 `00-总表-1304词完整分层.csv` 生成（`Tier 1A` 913 / `Tier 1B` 270 / `Tier 2` 62 零孤儿 / `Tier 3` 59）；14 个 `dict.sqlite` 缺失词条保留完整释义与音标，不改 `dict.sqlite`（`dict_revision = 1`）。
+- **双队列默认 14 + 6 = 20**：面向「App 每日封顶 15–20 分钟、其余时间留给 App 外真实输入与产出过渡」目标，`雅思核心（Tier 1A）` **14** + `收藏本（优先 Tier 1A，兼容自加短语不丢失）` **6**，比例仍可调，一方不足自动由另一方补齐；复习池修复了旧版 `JOIN my_words` 遗漏 `user_added_words` 的问题。注：`buildSession` 已联动设置页「纳入 Tier 1B 进阶词」开关，但 `StudyDao.activePoolSql`（首页/统计总词池与箱位分布口径）当前固定为 `tier = '1A'`，待后续按需同步联动。
+- **熟词快筛与快照备份**：词库新增分层筛选（含「听觉漏词」）与批量标已掌握/斩词入口；「我的」页激活本地 JSON/SQLite 快照导出与恢复（恢复前自动保存 `pre_restore_backup.sqlite` 回滚副本，严禁触碰 `flutter_secure_storage` 中的 API Key）。
+
+### 16.4 例句边界定案与 `v0.16.0` 预留
+
+- **关闭 OpenSubtitles 悬念**：不启用、不再询问 OpenSubtitles，不把影视长台词塞进 App 主卡，继续坚持零 AI 真实语料。
+- **`v0.16.0` 预留**：① 3–6 词完整短搭配；② 1 条简单熟词改述锚；③ 稳定高频词轻量 L1→L2 看中想英开关。
+- **明确不做**：多生近义词同轮打包、Cloze 挖空主力。
+
+### 16.5 真机核验结论（`PME110` · Android 17 / SDK 37，已于 2026-12-26 通过）
+
+- **已修复并真机验证**：
+  - **Android 导出**：`file_selector_android` 未实现 `getSaveLocation`，已改走原生 `MethodChannel('com.mwenglish.app/files')` + `ACTION_CREATE_DOCUMENT`（JSON / SQLite 均导出成功）。
+  - **TTS 发音**：`AndroidManifest.xml` `<queries>` 补 `android.intent.action.TTS_SERVICE`，`MainActivity.kt` 补 `Locale.US → UK → ENGLISH` 回退与 `openTtsSettings`；实测 `com.oplus.ttsaccessibilityengine` 返回 `en_US result=1`（美音真实出声正常），不含 `en_GB` 数据包（切英音诚实提示未安装并沿用当前语音，不崩溃）。
+  - **全新安装建库自愈**：`AppDatabase` 的 `onCreate` 改为调 `_migrate(db, 0)`，且 `_openInternal` 每次打开幂等执行 `_ensureAllColumns(db)`（解决 `dict.sqlite` 自带旧空壳表导致全新装缺列；真机实测 `学习池 1123` = `my_words 820 ∪ Tier 1A 913` 自动灌入成功）。
+  - **主题切换与双向模式**：在「学习」页 AppBar 放大镜旁与「我的」页首行均露出日/夜快捷切换（日间 A ↔ 夜间 D 真机正常）；`_recallBody` 与 `_choiceBody` 补齐等宽圆角胶囊按钮 `_SecondaryActionPill`（`斩词` / `切到四选一` / `切回主动回忆`，46px 高度，真机确认顺眼且双向可切）。
+- **后续按需核验**：20/35 分钟后台切回计时连续性、旧版 `v0.14.0` 覆盖升级 `legacy_box` 长期表现；`StudyDao.activePoolSql` 联动「纳入 Tier 1B 进阶词」开关。
+
+### 16.6 v0.15.0 门禁与测试基线
+
+- `flutter analyze`：`No issues found!`
+- `flutter test`：**452 passed**（较 `v0.14.0` 的 438 新增 14 条 `v015_phase1_test.dart`，含主动回忆 ↔ 四选一双向切换）
+- 新门禁 `_source/check_v150.py`：**37 PASS / 0 FAIL**（含全新安装 `onCreate` 自愈补列）；回归 `check_glass_v071.py` **52/52**（`PYTHONUTF8=1`）、`check_v062.py` **26/26**、`check_search_v067.py` **25/25**；`check_theme_v070.py`（`PYTHONUTF8=1`）为 `36/6`，6 条失败均系本版 A+D 双主题显式超越旧断言。

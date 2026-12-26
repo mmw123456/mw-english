@@ -68,6 +68,7 @@ class _StatsPageState extends State<StatsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final snap = _snap;
     return Scaffold(
       appBar: AppBar(title: const Text('学习统计')),
@@ -97,7 +98,7 @@ class _StatsPageState extends State<StatsPage> {
                       '（v0.7.4 起按天记），拼写读 spelling_round'
                       '（v0.13.0 起一轮一行）。没记过的日子不补数。',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: AppColors.textTertiary,
+                            color: p.textTertiary,
                             height: 1.5,
                           ),
                     ),
@@ -119,13 +120,14 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: p.surface,
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        border: Border.all(color: AppColors.divider, width: 0.5),
+        border: Border.all(color: p.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,7 +141,7 @@ class _Card extends StatelessWidget {
             Text(
               note!,
               style: text.labelSmall?.copyWith(
-                color: AppColors.textTertiary,
+                color: p.textTertiary,
                 height: 1.45,
               ),
             ),
@@ -166,6 +168,7 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -179,7 +182,7 @@ class _Cell extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
-          style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+          style: text.labelSmall?.copyWith(color: p.textTertiary),
         ),
       ],
     );
@@ -302,13 +305,13 @@ class _BoxCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     final maxCount = snap.boxes.fold<int>(0, (a, b) => math.max(a, b));
 
     return _Card(
       title: '箱 0–6 分布',
-      note: '箱 0 = 新词（还没进调度），箱 1–6 = 调度箱'
-          '（间隔 1 / 2 / 4 / 7 / 15 / 30 天）。已斩的词不进任何一段。',
+      note: '箱 0 = 新词（还没进调度），箱 1–6 = 稳定度档位。已斩的词不进任何一段。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -320,11 +323,9 @@ class _BoxCard extends StatelessWidget {
                   SizedBox(
                     width: 42,
                     child: Text(
-                      // 分布里写「箱 0」而不是「新词」：这一块的读法是箱位，
-                      // 「箱 0 是新词」由上面的小字交代。
                       '箱 $box',
                       style: text.labelSmall?.copyWith(
-                        color: AppColors.textSecondary,
+                        color: p.textSecondary,
                       ),
                     ),
                   ),
@@ -344,7 +345,7 @@ class _BoxCard extends StatelessWidget {
                             height: 9,
                             width: width,
                             decoration: BoxDecoration(
-                              color: boxColor(box),
+                              color: boxColor(box, dark: p.isDark),
                               borderRadius: BorderRadius.circular(3),
                             ),
                           ),
@@ -371,7 +372,7 @@ class _BoxCard extends StatelessWidget {
             '合计 ${snap.boxSum} 词（未斩）· 已斩 ${snap.killed} · '
             '学习池 ${snap.poolTotal}',
             key: const ValueKey('stats-box-sum'),
-            style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
+            style: text.labelSmall?.copyWith(color: p.textSecondary),
           ),
         ],
       ),
@@ -395,11 +396,11 @@ class _TrendCard extends StatelessWidget {
   final int range;
   final ValueChanged<int> onRange;
 
-  static const Color learnedColor = AppColors.accentBlue;
-  static Color get reviewColor => AppColors.accentBlue.withValues(alpha: 0.35);
-
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final learned = p.accentBlue;
+    final review = p.accentBlue.withValues(alpha: 0.35);
     final text = Theme.of(context).textTheme;
     final slots = snap.slots(range);
     final maxCount = snap.maxOf(range);
@@ -428,17 +429,15 @@ class _TrendCard extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    const _Dot(color: learnedColor),
+                    _Dot(color: learned),
                     const SizedBox(width: 4),
                     Text('新学',
-                        style: text.labelSmall
-                            ?.copyWith(color: AppColors.textTertiary)),
+                        style: text.labelSmall?.copyWith(color: p.textTertiary)),
                     const SizedBox(width: 10),
-                    _Dot(color: reviewColor),
+                    _Dot(color: review),
                     const SizedBox(width: 4),
                     Text('复习',
-                        style: text.labelSmall
-                            ?.copyWith(color: AppColors.textTertiary)),
+                        style: text.labelSmall?.copyWith(color: p.textTertiary)),
                   ],
                 ),
               ),
@@ -460,17 +459,16 @@ class _TrendCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          // 横轴：7 天档标首尾两天；30 天档只标区间（30 个日期挤不下）。
           Row(
             children: [
               Text(
                 slots.first.day.substring(5),
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: p.textTertiary),
               ),
               const Spacer(),
               Text(
                 '今天',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: p.textTertiary),
               ),
             ],
           ),
@@ -479,14 +477,14 @@ class _TrendCard extends StatelessWidget {
             Text(
               '从今天起开始记录',
               key: const ValueKey('stats-empty-hint'),
-              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
+              style: text.labelSmall?.copyWith(color: p.textSecondary),
             ),
           ] else if (active == 0) ...[
             const SizedBox(height: 10),
             Text(
               '最近 $range 天没有学习记录',
               key: const ValueKey('stats-blank-window'),
-              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
+              style: text.labelSmall?.copyWith(color: p.textSecondary),
             ),
           ],
         ],
@@ -508,6 +506,7 @@ class _RangeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return InkWell(
       key: ValueKey('stats-range-$days'),
@@ -516,14 +515,14 @@ class _RangeButton extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? AppColors.surfaceMuted : Colors.transparent,
+          color: selected ? p.surfaceMuted : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Text(
           '$days 天',
           style: text.labelSmall?.copyWith(
             fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-            color: selected ? AppColors.textPrimary : AppColors.textTertiary,
+            color: selected ? p.textPrimary : p.textTertiary,
           ),
         ),
       ),
@@ -531,7 +530,6 @@ class _RangeButton extends StatelessWidget {
   }
 }
 
-/// 一天的两段柱。没记录 → 什么都不画（不能画 0 高柱）。
 class _Bar extends StatelessWidget {
   const _Bar({required this.slot, required this.maxCount});
 
@@ -540,14 +538,14 @@ class _Bar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final data = slot.total;
     if (data == null || maxCount <= 0) {
-      // 空槽：留一条极浅的底，让「这天没记录」和「这天不存在」分得开。
       return Align(
         alignment: Alignment.bottomCenter,
         child: Container(
           height: 1,
-          color: AppColors.heatmapEmpty,
+          color: p.heatmapEmpty,
         ),
       );
     }
@@ -562,7 +560,7 @@ class _Bar extends StatelessWidget {
           Container(
             height: math.max(2, h(data.reviews)),
             decoration: BoxDecoration(
-              color: _TrendCard.reviewColor,
+              color: p.accentBlue.withValues(alpha: 0.35),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
             ),
           ),
@@ -570,7 +568,7 @@ class _Bar extends StatelessWidget {
           Container(
             height: math.max(2, h(data.newWords)),
             decoration: BoxDecoration(
-              color: _TrendCard.learnedColor,
+              color: p.accentBlue,
               borderRadius: BorderRadius.vertical(
                 top: Radius.circular(data.reviews > 0 ? 0 : 2),
               ),
@@ -603,6 +601,7 @@ class _SpellCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     final all = snap.spellAllPercent;
     final week = snap.spell7Percent;
@@ -614,7 +613,7 @@ class _SpellCard extends StatelessWidget {
           ? Text(
               '暂无数据',
               key: const ValueKey('stats-spell-empty'),
-              style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+              style: text.bodyMedium?.copyWith(color: p.textSecondary),
             )
           : _Grid(
               cells: [

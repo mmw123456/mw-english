@@ -257,6 +257,7 @@ class _CandidateHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -265,7 +266,7 @@ class _CandidateHeader extends StatelessWidget {
         style: text.labelMedium?.copyWith(
           fontWeight: FontWeight.w700,
           letterSpacing: 1.2,
-          color: AppColors.textTertiary,
+          color: p.textTertiary,
         ),
       ),
     );
@@ -280,6 +281,7 @@ class _CandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return InkWell(
@@ -308,7 +310,7 @@ class _CandidateRow extends StatelessWidget {
                   Text(
                     '/${hit.phonetic}/',
                     style: text.labelSmall?.copyWith(
-                      color: AppColors.textTertiary,
+                      color: p.textTertiary,
                     ),
                   ),
                 ],
@@ -316,7 +318,7 @@ class _CandidateRow extends StatelessWidget {
                 Text(
                   hit.source.label,
                   style: text.labelSmall?.copyWith(
-                    color: AppColors.textTertiary,
+                    color: p.textTertiary,
                   ),
                 ),
               ],
@@ -326,7 +328,7 @@ class _CandidateRow extends StatelessWidget {
               hit.gloss,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              style: text.bodySmall?.copyWith(color: p.textSecondary),
             ),
           ],
         ),

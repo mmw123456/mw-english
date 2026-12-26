@@ -8,6 +8,7 @@ import 'package:mw_english/data/dao/study_dao.dart';
 import 'package:mw_english/data/models/killed_word.dart';
 import 'package:mw_english/data/models/study_card.dart';
 import 'package:mw_english/data/study/leitner.dart';
+import 'package:mw_english/data/study/study_mode.dart';
 import 'package:mw_english/features/profile/settings_page.dart';
 import 'package:mw_english/features/study/study_session_page.dart';
 import 'package:mw_english/features/study/today_card.dart';
@@ -205,7 +206,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
-          home: StudySessionPage(debugSessionBuilder: () => session),
+          home: StudySessionPage(
+            initialMode: StudyMode.choice,
+            debugSessionBuilder: () => session,
+          ),
         ),
       );
       await tester.pump();
@@ -239,7 +243,24 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('每日新词目标'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SettingsPage),
+          matching: find.text('外观主题'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('雅思核心（Tier 1A）'), findsOneWidget);
+      final settingsScroll = find.descendant(
+        of: find.byType(ListView).last,
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('自动朗读'),
+        150,
+        scrollable: settingsScroll,
+      );
+      await tester.pump();
       expect(find.text('遮盖中文'), findsOneWidget);
       expect(find.text('自动朗读'), findsOneWidget);
     });
@@ -328,7 +349,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
-          home: StudySessionPage(debugSessionBuilder: () => session),
+          home: StudySessionPage(
+            initialMode: StudyMode.choice,
+            debugSessionBuilder: () => session,
+          ),
         ),
       );
       await tester.pump();

@@ -46,13 +46,14 @@ class LookupResultCard extends StatelessWidget {
   /// 例句只显第一条（v0.12.0）：卡片是「快速看一眼释义」的地方，
   /// 想看全部去完整词条。没有例句的 628 个词这里整块不出现，不占位置。
   Widget _exampleBlock(BuildContext context, WordExample example) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Container(
       key: const ValueKey('lookup-example'),
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       decoration: BoxDecoration(
-        color: AppColors.surfaceMuted,
+        color: p.surfaceMuted,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -63,7 +64,7 @@ class LookupResultCard extends StatelessWidget {
           Text(
             'Tatoeba · CC-BY 2.0 FR',
             key: const ValueKey('lookup-example-source'),
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: p.textTertiary),
           ),
         ],
       ),
@@ -81,14 +82,15 @@ class LookupResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: p.surface,
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        border: Border.all(color: AppColors.divider, width: 0.5),
+        border: Border.all(color: p.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -108,7 +110,7 @@ class LookupResultCard extends StatelessWidget {
                 Text(
                   '/${result.phonetic}/',
                   key: const ValueKey('lookup-phonetic'),
-                  style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
+                  style: text.bodySmall?.copyWith(color: p.textTertiary),
                 ),
               ],
               const Spacer(),
@@ -117,9 +119,9 @@ class LookupResultCard extends StatelessWidget {
                 onPressed: onSpeak,
                 tooltip: '发音',
                 iconSize: 20,
-                icon: const Icon(
+                icon: Icon(
                   Icons.volume_up_outlined,
-                  color: AppColors.textSecondary,
+                  color: p.textSecondary,
                 ),
               ),
             ],
@@ -149,7 +151,7 @@ class LookupResultCard extends StatelessWidget {
             Text(
               '这个词在离线词典里没有释义。',
               key: const ValueKey('lookup-no-meaning'),
-              style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              style: text.bodySmall?.copyWith(color: p.textSecondary),
             )
           else if (result.twoParts) ...[
             _MeaningBlock(
@@ -170,7 +172,7 @@ class LookupResultCard extends StatelessWidget {
                   : result.dictMeaning,
               key: const ValueKey('lookup-meaning'),
               style: text.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
+                color: p.textSecondary,
                 height: 1.8,
               ),
             ),
@@ -199,14 +201,14 @@ class LookupResultCard extends StatelessWidget {
                 key: const ValueKey('lookup-detail'),
                 onPressed: onOpenDetail,
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.textSecondary,
+                  foregroundColor: p.textSecondary,
                   minimumSize: const Size(0, 44),
                 ),
                 child: Text(
                   '查看完整词条',
                   style: text.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textSecondary,
+                    color: p.textSecondary,
                   ),
                 ),
               ),
@@ -231,6 +233,7 @@ class _MeaningBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,7 +243,7 @@ class _MeaningBlock extends StatelessWidget {
           style: text.labelSmall?.copyWith(
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
-            color: AppColors.textTertiary,
+            color: p.textTertiary,
           ),
         ),
         const SizedBox(height: 4),
@@ -248,7 +251,7 @@ class _MeaningBlock extends StatelessWidget {
           value,
           key: ValueKey(keyName),
           style: text.bodyMedium?.copyWith(
-            color: AppColors.textSecondary,
+            color: p.textSecondary,
             height: 1.8,
           ),
         ),
@@ -271,18 +274,19 @@ class _Tag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Container(
       key: ValueKey(keyName),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: AppColors.surfaceMuted,
+        color: p.surfaceMuted,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         label,
         style: text.labelSmall?.copyWith(
-          color: muted ? AppColors.textTertiary : AppColors.textSecondary,
+          color: muted ? p.textTertiary : p.textSecondary,
         ),
       ),
     );

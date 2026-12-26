@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app_colors.dart';
+
 /// 全 App 共用的液态玻璃语言（v0.7.0 起，不再是「预览」）。
 ///
 /// 风格来源 guanmo-ai/design-style 的 014 液态玻璃。规则按原文落实：
@@ -367,11 +369,13 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final auraScale = p.isDark ? 0.55 : 1.0;
     return IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const ColoredBox(color: LiquidGlass.paper),
+          ColoredBox(color: p.background),
           AnimatedBuilder(
             animation: _c,
             builder: (context, _) {
@@ -383,7 +387,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
                     color: LiquidGlass.aura[0],
                     alignment: const Alignment(-1.0, -0.85),
                     size: 380,
-                    opacity: 0.24,
+                    opacity: 0.24 * auraScale,
                     drift: const Offset(26, 18),
                     phase: 0,
                     t: v,
@@ -392,7 +396,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
                     color: LiquidGlass.aura[1],
                     alignment: const Alignment(0.95, -0.45),
                     size: 320,
-                    opacity: 0.22,
+                    opacity: 0.22 * auraScale,
                     drift: const Offset(22, -16),
                     phase: 0.22,
                     t: v,
@@ -401,7 +405,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
                     color: LiquidGlass.aura[2],
                     alignment: const Alignment(-0.85, 0.55),
                     size: 300,
-                    opacity: 0.20,
+                    opacity: 0.20 * auraScale,
                     drift: const Offset(-20, 24),
                     phase: 0.41,
                     t: v,
@@ -410,7 +414,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
                     color: LiquidGlass.aura[3],
                     alignment: const Alignment(0.9, 0.8),
                     size: 360,
-                    opacity: 0.25,
+                    opacity: 0.25 * auraScale,
                     drift: const Offset(24, -20),
                     phase: 0.63,
                     t: v,
@@ -419,7 +423,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
                     color: LiquidGlass.aura[4],
                     alignment: const Alignment(0.1, 0.35),
                     size: 420,
-                    opacity: 0.18,
+                    opacity: 0.18 * auraScale,
                     drift: const Offset(-26, 14),
                     phase: 0.82,
                     t: v,
@@ -527,6 +531,8 @@ class LiquidTopWash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final washScale = p.isDark ? 0.65 : 1.0;
     return IgnorePointer(
       child: SizedBox(
         height: height,
@@ -562,8 +568,9 @@ class LiquidTopWash extends StatelessWidget {
                       shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: <Color>[
-                          LiquidGlass.aura[i]
-                              .withValues(alpha: LiquidGlass.washOpacity[i]),
+                          LiquidGlass.aura[i].withValues(
+                            alpha: LiquidGlass.washOpacity[i] * washScale,
+                          ),
                           LiquidGlass.aura[i].withValues(alpha: 0),
                         ],
                       ),
@@ -758,15 +765,19 @@ class _GlassSurfaceState extends State<GlassSurface> {
     // 加载完成后每帧比较一次尺寸；尺寸不变不会 setState。
     if (_loadStarted && GlassRefraction.program != null) _scheduleSync();
 
-    final base = widget.tintColor ?? Colors.white;
+    final p = AppColors.of(context);
+    final base = widget.tintColor ?? p.glassBase;
+    final effectiveAlpha = widget.tintColor == null && widget.tintAlpha == LiquidGlass.tint
+        ? p.glassTintAlpha
+        : widget.tintAlpha;
     // 高光方向固定左上 -37°：从左上方射进来的光，右下角必须收干净，
     // 否则四条边一样亮，就是旧式毛玻璃的白描边。
     final fill = LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: <Color>[
-        base.withValues(alpha: widget.tintAlpha * 1.15),
-        base.withValues(alpha: widget.tintAlpha * 0.7),
+        base.withValues(alpha: effectiveAlpha * 1.15),
+        base.withValues(alpha: effectiveAlpha * 0.7),
       ],
     );
 
@@ -776,7 +787,13 @@ class _GlassSurfaceState extends State<GlassSurface> {
       // 最后才是可点的内容。宽度由外面传进来的约束决定 —— 全宽按钮
       // 给紧约束就是全宽，Row 里的胶囊给松约束就收缩到文字宽。
       child: CustomPaint(
-        painter: _BevelPainter(radius: widget.radius, strength: widget.highlight),
+        painter: _BevelPainter(
+          radius: widget.radius,
+          strength: widget.highlight,
+          rimColor: p.glassRim,
+          maxAlpha: p.isDark ? 0.24 : 0.55,
+          midAlpha: p.isDark ? 0.08 : 0.14,
+        ),
         child: Stack(
           children: [
             if (widget.overlay != null)
@@ -885,10 +902,19 @@ class _GlassShadowPainter extends CustomPainter {
 /// 右下几乎透明。这样只看得到「被光照到的那一条」，不是一圈白线。
 /// v0.7.3 起线宽 [LiquidGlass.rim] = 2px，方向与衰减不动。
 class _BevelPainter extends CustomPainter {
-  const _BevelPainter({required this.radius, required this.strength});
+  const _BevelPainter({
+    required this.radius,
+    required this.strength,
+    this.rimColor = Colors.white,
+    this.maxAlpha = 0.55,
+    this.midAlpha = 0.14,
+  });
 
   final double radius;
   final double strength;
+  final Color rimColor;
+  final double maxAlpha;
+  final double midAlpha;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -901,9 +927,9 @@ class _BevelPainter extends CustomPainter {
       begin: const Alignment(-0.9, -1),
       end: const Alignment(0.7, 0.9),
       colors: <Color>[
-        Colors.white.withValues(alpha: (0.55 * strength).clamp(0.0, 1.0)),
-        Colors.white.withValues(alpha: (0.14 * strength).clamp(0.0, 1.0)),
-        Colors.white.withValues(alpha: 0.02),
+        rimColor.withValues(alpha: (maxAlpha * strength).clamp(0.0, 1.0)),
+        rimColor.withValues(alpha: (midAlpha * strength).clamp(0.0, 1.0)),
+        rimColor.withValues(alpha: 0.02),
       ],
       stops: const <double>[0.0, 0.45, 1.0],
     ).createShader(rect);
@@ -919,5 +945,9 @@ class _BevelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BevelPainter old) =>
-      old.radius != radius || old.strength != strength;
+      old.radius != radius ||
+      old.strength != strength ||
+      old.rimColor != rimColor ||
+      old.maxAlpha != maxAlpha ||
+      old.midAlpha != midAlpha;
 }

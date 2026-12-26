@@ -208,6 +208,8 @@ class DailyQuota {
     required this.reviewCap,
     required this.gapDays,
     this.reduced = false,
+    this.softReminded = false,
+    this.meltedDown = false,
   });
 
   final int newWords;
@@ -218,6 +220,12 @@ class DailyQuota {
 
   /// 是否因为断档被削减过。
   final bool reduced;
+
+  /// 是否达到 20 分钟温和提醒阈值（不锁新词）。
+  final bool softReminded;
+
+  /// 是否触发了 35 分钟硬熔断保护（新词配额归零）。
+  final bool meltedDown;
 
   /// 断档时复习优先：会话把复习排在新词前面。
   bool get reviewsFirst => gapDays >= AppDefaults.lapseHalfQuotaDays;

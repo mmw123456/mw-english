@@ -92,6 +92,7 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Column(
@@ -100,7 +101,7 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
       children: [
         Row(
           children: [
-            Icon(Icons.key_outlined, size: 18, color: AppColors.textSecondary),
+            Icon(Icons.key_outlined, size: 18, color: p.textSecondary),
             const SizedBox(width: 10),
             Text('DeepSeek API Key', style: text.bodyMedium),
           ],
@@ -109,7 +110,7 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
         Text(
           '只用来生成阅读文章。Key 加密存在本机，不上传、不进日志、不进备份。'
           '不填也能读已生成的文章。',
-          style: text.bodySmall?.copyWith(color: AppColors.textSecondary, height: 1.6),
+          style: text.bodySmall?.copyWith(color: p.textSecondary, height: 1.6),
         ),
         const SizedBox(height: 12),
         if (_loading)
@@ -131,16 +132,16 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
             style: text.bodyMedium,
             decoration: InputDecoration(
               hintText: 'sk-…',
-              hintStyle: text.bodyMedium?.copyWith(color: AppColors.textTertiary),
+              hintStyle: text.bodyMedium?.copyWith(color: p.textTertiary),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: AppColors.divider),
+                borderSide: BorderSide(color: p.divider),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: AppColors.divider),
+                borderSide: BorderSide(color: p.divider),
               ),
             ),
             onSubmitted: (_) => _saving ? null : _save(),
@@ -179,7 +180,7 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
                   maskKey(_savedKey ?? ''),
                   key: const ValueKey('deepseek-key-mask'),
                   style: text.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: p.textSecondary,
                     letterSpacing: 0.4,
                   ),
                 ),

@@ -5,46 +5,47 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 数据库入口。
+import '../study/fsrs_scheduler.dart';
+import '../vocab/ielts_tier_bank.dart';
+
+/// 数据库入口（v0.15.0：schema 9）。
 ///
-/// 只有一个库文件 `mw_english.db`，里面同时装：
-/// - 词库表 `words`（43,350 词离线词典）、`my_words`（820 词单词本）、`roots`（词根）
-/// - 用户表 `study_record`（学习记录）、`study_log`（答题流水）、`settings`（设置）、
-///   `synonyms`（近义词，首次启动从 assets 灌入）、`user_added_words`（自加词）
+/// 在原有词库与用户表基础上，新增：
+/// - `study_record`：FSRS-6 列（`fsrs_json` / `fsrs_state` / `fsrs_stability` /
+///   `fsrs_difficulty` / `fsrs_reps` / `fsrs_lapses`）+ 只读快照 `legacy_box` +
+///   听觉漏词（`audio_miss` / `audio_miss_count`）；
+/// - `study_log`：新增 `rating`（1–4）；
+/// - `vocab_book` / `vocab_book_word`：多词本与 1,304 词精确分层。
 ///
-/// 首次启动从 assets 拷 `dict.sqlite` 到 databases 目录，再补建用户表。
-/// 词库是只读的，用户数据单独建表，所以以后换词库只要重导三张词表，
-/// 不碰 study_record —— 但这条策略 P0 不实现，见下方 [_dictRevision] 说明。
+/// 迁移动作幂等：保留所有历史 `box` / `study_record` / `daily_stat` / `spelling_round`，
+/// 对 `started = 1 AND fsrs_json IS NULL` 的记录一次性只读迁移至 FSRS-6。
 class AppDatabase {
   AppDatabase._();
 
   static const String assetPath = 'assets/db/dict.sqlite';
   static const String synonymsAsset = 'assets/data/synonyms.json';
   static const String fileName = 'mw_english.db';
+  static const String ieltsCoreBookId = 'ielts_core';
+  static const String favoritesBookId = 'favorites';
 
-  /// 词库资源版本。
-  ///
-  /// 每次重新生成 `dict.sqlite` 并且要让老用户也拿到新词库时，把这个值 +1。
-  /// 启动时比对 settings.dict_revision，不一致就整库重拷（用户学习记录会清空）。
-  /// P0 阶段词库固定，保持 1；真要上线换词库前得先做「导出用户表 → 重拷 → 导回」。
   static const int _dictRevision = 1;
 
-  /// 用户表结构版本，与 `PRAGMA user_version` 对应。
-  ///
-  /// 2 = 增加 `synonyms`、`user_added_words`（v0.4.0）。
-  /// 3 = `study_record` 增加 `started` / `retest` / `peak_box`（v0.5.0）。
-  /// 4 = 增加 `daily_stat` 按天完成日志（v0.7.4，热力图用）。
-  /// 5 = `user_added_words` 增加 `meaning` / `batch_id`，新增 `import_batch`（v0.9.0）。
-  /// 6 = 新增 `article` / `article_word`（v0.10.0，按词库生成文章）。
-  /// 7 = 修正 `my_words` 第 257 条 `take` → `take advantage of`（v0.12.0）。
-  /// 8 = 新增 `spelling_round`（v0.13.0，听音拼写的每轮成绩）。
-  static const int _schemaVersion = 8;
+  /// schema 9（v0.15.0）：FSRS-6 + 听觉漏词 + 多词本分层。
+  static const int _schemaVersion = 9;
+  static int get schemaVersion => _schemaVersion;
 
   static Database? _db;
   static Future<Database>? _opening;
   static bool _synonymsSeeded = false;
+  static bool _tiersSeeded = false;
 
-  /// 拿到数据库连接。首次调用会触发资源拷贝、建表与近义词灌入。
+  /// 拿到数据库文件路径。
+  static Future<String> dbFilePath() async {
+    final dir = await getDatabasesPath();
+    return p.join(dir, fileName);
+  }
+
+  /// 拿到数据库连接。
   static Future<Database> open() {
     final existing = _db;
     if (existing != null) return Future.value(existing);
@@ -58,12 +59,13 @@ class AppDatabase {
     });
   }
 
-  /// 关闭连接。测试与热重载用。
+  /// 关闭连接。测试、热重载与快照恢复前用。
   static Future<void> close() async {
     final db = _db;
     _db = null;
     _opening = null;
     _synonymsSeeded = false;
+    _tiersSeeded = false;
     if (db != null && db.isOpen) await db.close();
   }
 
@@ -75,67 +77,130 @@ class AppDatabase {
     final db = await openDatabase(
       path,
       version: _schemaVersion,
-      onCreate: (db, version) => _createUserTables(db),
+      onCreate: (db, version) => _migrate(db, 0),
       onUpgrade: (db, oldVersion, newVersion) => _migrate(db, oldVersion),
     );
+    // 幂等自愈：即便全新安装（dict.sqlite 自带旧空壳表）、升级或恢复旧快照，都确保列齐全。
+    await _ensureAllColumns(db);
     await _seedSynonyms(db);
+    await _seedIeltsBooks(db);
     return db;
   }
 
-  /// 升级：先补齐可能缺的表，再补 3 版新增的列。
-  ///
-  /// `CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列，所以老库必须走 ALTER。
-  /// 从 assets 拷来的库 user_version 是 0，study_record 还不存在，
-  /// 走的是「建表」分支，ALTER 会因为列已存在而自动跳过。
+  /// 升级：幂等补表 + 补列 + 修正旧词条 + `leitner_box` 只读迁移到 FSRS-6。
   static Future<void> _migrate(Database db, int oldVersion) async {
     await _createUserTables(db);
     if (oldVersion >= _schemaVersion) return;
 
-    final cols = (await db.rawQuery('PRAGMA table_info(study_record)'))
-        .map((r) => r['name'] as String)
-        .toSet();
-    if (!cols.contains('started')) {
-      await db.execute(
-        'ALTER TABLE study_record ADD COLUMN started INTEGER NOT NULL DEFAULT 0',
-      );
-    }
-    if (!cols.contains('retest')) {
-      await db.execute(
-        'ALTER TABLE study_record ADD COLUMN retest INTEGER NOT NULL DEFAULT 0',
-      );
-    }
-    if (!cols.contains('peak_box')) {
-      await db.execute(
-        'ALTER TABLE study_record ADD COLUMN peak_box INTEGER NOT NULL DEFAULT 0',
-      );
-    }
-
-    // v0.9.0：自加词补释义与批次号。老库里这两列不存在，靠列名判断再 ALTER。
-    final addedCols = (await db.rawQuery('PRAGMA table_info(user_added_words)'))
-        .map((r) => r['name'] as String)
-        .toSet();
-    if (!addedCols.contains('meaning')) {
-      await db.execute(
-        "ALTER TABLE user_added_words ADD COLUMN meaning TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    if (!addedCols.contains('batch_id')) {
-      await db.execute('ALTER TABLE user_added_words ADD COLUMN batch_id INTEGER');
-    }
-
-    // v0.12.0：修第 257 条被 PDF 换行切坏的词条（take + advantage of → take advantage of）。
-    // 新装的库已经是修好的，这里只对老库生效。
+    await _ensureAllColumns(db);
     await _fixTakeEntry(db);
+    await migrateLeitnerToFsrs(db);
   }
 
-  /// `my_words` 第 257 条的词条修正（v0.12.0）。
+  /// 幂等补齐所有运行期必需列（覆盖 `dict.sqlite` 自带的旧空壳 `study_record` / `study_log`）。
+  static Future<void> _ensureAllColumns(Database db) async {
+    final cols = await _columnsOf(db, 'study_record');
+    await _ensureColumn(db, 'study_record', cols, 'started', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'retest', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'peak_box', 'INTEGER NOT NULL DEFAULT 0');
+    // v0.15.0 (schema 9)
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_json', 'TEXT');
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_state', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_stability', 'REAL NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_difficulty', 'REAL NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_reps', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'fsrs_lapses', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'legacy_box', 'INTEGER');
+    await _ensureColumn(db, 'study_record', cols, 'audio_miss', 'INTEGER NOT NULL DEFAULT 0');
+    await _ensureColumn(db, 'study_record', cols, 'audio_miss_count', 'INTEGER NOT NULL DEFAULT 0');
+
+    final logCols = await _columnsOf(db, 'study_log');
+    await _ensureColumn(db, 'study_log', logCols, 'rating', 'INTEGER');
+
+    final addedCols = await _columnsOf(db, 'user_added_words');
+    await _ensureColumn(db, 'user_added_words', addedCols, 'meaning', "TEXT NOT NULL DEFAULT ''");
+    await _ensureColumn(db, 'user_added_words', addedCols, 'batch_id', 'INTEGER');
+  }
+
+  static Future<Set<String>> _columnsOf(DatabaseExecutor db, String table) async {
+    final rows = await db.rawQuery('PRAGMA table_info($table)');
+    return rows.map((r) => r['name'] as String).toSet();
+  }
+
+  static Future<void> _ensureColumn(
+    DatabaseExecutor db,
+    String table,
+    Set<String> existing,
+    String name,
+    String def,
+  ) async {
+    if (existing.contains(name)) return;
+    await db.execute('ALTER TABLE $table ADD COLUMN $name $def');
+    existing.add(name);
+  }
+
+  /// 只读迁移：`leitner_box` 1–6 → FSRS-6 卡片状态（强 UTC，幂等）。
   ///
-  /// 词汇书 PDF 里这个词条的单词列换行成 `take` / `advantage of`，旧解析把它当成
-  /// 「word=take、释义=advantage of phr. …」。修法是把两行合并回 `take advantage of`，
-  /// 释义去掉误并进来的前缀，音标与 ECDICT 释义置空（ECDICT 里那条是 take 的释义）。
-  ///
-  /// 只改「还是坏的那一条」，已经修过的库是空操作；用户学习记录按新 key 迁移，
-  /// 否则那条记录会变成孤儿（详情页显示箱 0，统计里却还占着一个词）。
+  /// 严禁覆盖已有 `legacy_box` 快照；已迁移过（`fsrs_json IS NOT NULL`）的记录跳过。
+  static Future<int> migrateLeitnerToFsrs(
+    DatabaseExecutor db, {
+    DateTime? now,
+  }) async {
+    final rows = await db.query(
+      'study_record',
+      columns: [
+        'word_key',
+        'box',
+        'legacy_box',
+        'due_at',
+        'last_seen_at',
+        'correct_count',
+        'wrong_count',
+        'started',
+      ],
+      where: 'started = 1 AND (fsrs_json IS NULL OR fsrs_json = \'\')',
+    );
+    if (rows.isEmpty) return 0;
+
+    final nowUtc = FsrsScheduler.ensureUtc(now ?? DateTime.now());
+    var migrated = 0;
+    for (final r in rows) {
+      final wordKey = r['word_key'] as String;
+      final box = (r['box'] as int?) ?? 0;
+      final legacyBox = (r['legacy_box'] as int?) ?? box;
+      final dueAtMs = (r['due_at'] as int?);
+      final lastSeenAtMs = (r['last_seen_at'] as int?);
+      final reps = ((r['correct_count'] as int?) ?? 0) +
+          ((r['wrong_count'] as int?) ?? 0);
+      final lapses = (r['wrong_count'] as int?) ?? 0;
+
+      final card = FsrsScheduler.migrateFromLeitnerBox(
+        wordKey: wordKey,
+        box: box,
+        dueAtMs: dueAtMs,
+        lastSeenAtMs: lastSeenAtMs,
+        now: nowUtc,
+      );
+
+      await db.update(
+        'study_record',
+        {
+          'legacy_box': legacyBox,
+          'fsrs_json': FsrsScheduler.encodeCard(card),
+          'fsrs_state': card.state.value,
+          'fsrs_stability': card.stability ?? 0.0,
+          'fsrs_difficulty': card.difficulty ?? 0.0,
+          'fsrs_reps': reps,
+          'fsrs_lapses': lapses,
+        },
+        where: 'word_key = ?',
+        whereArgs: [wordKey],
+      );
+      migrated++;
+    }
+    return migrated;
+  }
+
   static Future<void> _fixTakeEntry(Database db) async {
     const broken = 'take';
     const fixed = 'take advantage of';
@@ -153,7 +218,6 @@ class AppDatabase {
     final meaning = ((row['meaning_pdf'] as String?) ?? '').trim();
     if (word != broken || !meaning.startsWith('advantage of')) return;
 
-    // onUpgrade 本身已经在事务里，这里不再开 transaction（嵌套会死锁）。
     await db.update(
       'my_words',
       {
@@ -165,7 +229,6 @@ class AppDatabase {
       },
       where: 'no = 257',
     );
-    // 记录/自加词/近义词都按 word_key 串，一起搬过去。
     for (final table in ['study_record', 'user_added_words', 'synonyms']) {
       await db.delete(table, where: 'word_key = ?', whereArgs: [fixed]);
       await db.update(
@@ -189,24 +252,31 @@ class AppDatabase {
     );
   }
 
-  /// 用户表。全部 IF NOT EXISTS——从 assets 拷来的库 user_version 是 0，
-  /// 首次 openDatabase 走的是 onUpgrade(0, 2) 而不是 onCreate。
   static Future<void> _createUserTables(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS study_record(
-        word_key      TEXT PRIMARY KEY,
-        box           INTEGER NOT NULL DEFAULT 0,
-        due_at        INTEGER NOT NULL,
-        streak        INTEGER NOT NULL DEFAULT 0,
-        correct_count INTEGER NOT NULL DEFAULT 0,
-        wrong_count   INTEGER NOT NULL DEFAULT 0,
-        first_seen_at INTEGER NOT NULL,
-        last_seen_at  INTEGER,
-        starred       INTEGER NOT NULL DEFAULT 0,
-        killed        INTEGER NOT NULL DEFAULT 0,
-        started       INTEGER NOT NULL DEFAULT 0,
-        retest        INTEGER NOT NULL DEFAULT 0,
-        peak_box      INTEGER NOT NULL DEFAULT 0
+        word_key         TEXT PRIMARY KEY,
+        box              INTEGER NOT NULL DEFAULT 0,
+        due_at           INTEGER NOT NULL,
+        streak           INTEGER NOT NULL DEFAULT 0,
+        correct_count    INTEGER NOT NULL DEFAULT 0,
+        wrong_count      INTEGER NOT NULL DEFAULT 0,
+        first_seen_at    INTEGER NOT NULL,
+        last_seen_at     INTEGER,
+        starred          INTEGER NOT NULL DEFAULT 0,
+        killed           INTEGER NOT NULL DEFAULT 0,
+        started          INTEGER NOT NULL DEFAULT 0,
+        retest           INTEGER NOT NULL DEFAULT 0,
+        peak_box         INTEGER NOT NULL DEFAULT 0,
+        fsrs_json        TEXT,
+        fsrs_state       INTEGER NOT NULL DEFAULT 0,
+        fsrs_stability   REAL NOT NULL DEFAULT 0,
+        fsrs_difficulty  REAL NOT NULL DEFAULT 0,
+        fsrs_reps        INTEGER NOT NULL DEFAULT 0,
+        fsrs_lapses      INTEGER NOT NULL DEFAULT 0,
+        legacy_box       INTEGER,
+        audio_miss       INTEGER NOT NULL DEFAULT 0,
+        audio_miss_count INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute(
@@ -219,7 +289,8 @@ class AppDatabase {
         word_key      TEXT NOT NULL,
         at            INTEGER NOT NULL,
         correct       INTEGER NOT NULL,
-        question_type TEXT
+        question_type TEXT,
+        rating        INTEGER
       )
     ''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_log_at ON study_log(at)');
@@ -231,13 +302,6 @@ class AppDatabase {
       )
     ''');
 
-    // 按天完成日志（v0.7.4）：首页热力图与「连续 N 天」读它。
-    //
-    // 主键 (day, word_key) 保证「一天一个词只算一次完成」—— 当日重测、
-    // 先错后对都不会把数字抬高。kind：0 = 新词，1 = 复习。
-    //
-    // 只从 v0.7.4 起攒，不回填历史：`study_log` 虽有作答流水，但推不出
-    // 当时那条是「新词」还是「复习」，回填出来的是另一个口径。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS daily_stat(
         day      TEXT NOT NULL,
@@ -248,8 +312,6 @@ class AppDatabase {
       )
     ''');
 
-    // 近义词：只做 820 词，词典里的其他词一行都没有。
-    // 单独建表而不是塞进 dict.sqlite，好处是换词库/补数据时不用重拷整库。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS synonyms(
         word_key    TEXT NOT NULL,
@@ -263,13 +325,6 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_syn_word ON synonyms(word_key)',
     );
 
-    // 用户从词典里自己加进来的词。不动 my_words 的 1–820 原序。
-    //
-    // v0.9.0（schema 5）：加 `meaning` 与 `batch_id`。
-    // - `meaning`：导入时文件里自带的释义。以前自加词的释义只能靠 `words.translation`，
-    //   导入的词条一旦不在 43,350 词词典里就什么都显示不出来；有了这列才能
-    //   「自带释义保留 → 没有的查词典 → 都查不到标未查到」。
-    // - `batch_id`：来自哪一批导入（`import_batch`），方便溯源与按批撤销。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS user_added_words(
         word_key TEXT PRIMARY KEY,
@@ -279,7 +334,6 @@ class AppDatabase {
       )
     ''');
 
-    // 导入批次（v0.9.0）：一次导入一条，记文件名与日期。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS import_batch(
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -290,15 +344,6 @@ class AppDatabase {
       )
     ''');
 
-    // 生成的文章（v0.10.0）。
-    //
-    // - `body` 存**原文**，目标词仍是 `**word**` 标记：渲染时再解析成加粗，
-    //   而不是存一段 HTML / 一堆 span。好处是同一个字段既能显示、又能重新统计词数。
-    // - `target_words` 是 JSON 数组 `[{"w":"abandon","pos":"v.","zh":"放弃"}]`，
-    //   只给详情页的单词表用；判定「哪些词该加粗」仍然看 body 里的标记。
-    // - `rare_ratio` 是生成时算好的生词率（0.031 = 3.1%），存下来是为了列表直接显示，
-    //   不用每次重算（重算要再查一遍 43,350 词词典）。
-    // - `read_at` 为 null 即未读。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS article(
         id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -316,11 +361,6 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_article_at ON article(created_at)',
     );
 
-    // 哪些词已经被哪篇文章用过（v0.10.0）。
-    //
-    // 这是「进度自动管理、不重复」的**硬保证**：取下一篇的目标词时，
-    // 直接排除在这张表里出现过的 word_key。不靠游标计数——游标一旦算错
-    // （比如用户中途斩了词、或补了自加词）就会漏词或重词，而这张表不会。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS article_word(
         article_id INTEGER NOT NULL,
@@ -332,11 +372,6 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_article_word ON article_word(word_key)',
     );
 
-    // 听音拼写的每轮成绩（v0.13.0）。
-    //
-    // 只记「哪一天、几题、对几题」，不记单词、不记错拼 —— 拼写不改六箱、
-    // 不动 streak、不动每日进度，这张表是它**唯一**的写入目标。
-    // `day` 用 `yyyy-MM-dd`（与 `daily_stat` 同一格式），以后要做趋势图直接分组。
     await db.execute('''
       CREATE TABLE IF NOT EXISTS spelling_round(
         id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -350,6 +385,36 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_spelling_day ON spelling_round(day)',
     );
 
+    // 多词本与精确分层（v0.15.0）
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS vocab_book(
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at  INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS vocab_book_word(
+        book_id      TEXT NOT NULL,
+        word_key     TEXT NOT NULL,
+        tier         TEXT NOT NULL DEFAULT '',
+        batch        TEXT NOT NULL DEFAULT '',
+        tier_order   INTEGER NOT NULL DEFAULT 0,
+        headword     TEXT NOT NULL DEFAULT '',
+        family_words TEXT NOT NULL DEFAULT '',
+        confusable   TEXT NOT NULL DEFAULT '',
+        meaning      TEXT NOT NULL DEFAULT '',
+        phonetic     TEXT NOT NULL DEFAULT '',
+        added_at     INTEGER NOT NULL,
+        PRIMARY KEY(book_id, word_key)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_book_tier ON vocab_book_word(book_id, tier, tier_order)',
+    );
+
     await db.insert(
       'settings',
       {'key': 'dict_revision', 'value': _dictRevision.toString()},
@@ -357,11 +422,6 @@ class AppDatabase {
     );
   }
 
-  /// 把 assets 里的近义词灌进 `synonyms` 表。
-  ///
-  /// 只灌一次：表为空才动手。词库资源换了、`synonyms.json` 变多时，
-  /// 用 `synonyms` 的条数判断不够准，所以这里以「表空」为唯一条件，
-  /// 补数据靠 `_source/gen_synonyms.py` 重出 json + 手动清表。
   static Future<void> _seedSynonyms(Database db) async {
     if (_synonymsSeeded) return;
     final count = Sqflite.firstIntValue(
@@ -379,11 +439,10 @@ class AppDatabase {
       if (decoded is! Map) return;
 
       final batch = db.batch();
-      var rank = 0;
       decoded.forEach((key, value) {
         if (value is! List) return;
         final wordKey = key.toString();
-        rank = 0;
+        var rank = 0;
         for (final item in value) {
           if (item is! Map) continue;
           final syn = (item['w'] ?? '').toString().trim().toLowerCase();
@@ -404,13 +463,90 @@ class AppDatabase {
       await batch.commit(noResult: true);
       _synonymsSeeded = true;
     } catch (_) {
-      // assets 缺失（例如测试环境）不算致命：详情页近义词区块整块不显示。
       _synonymsSeeded = true;
+    }
+  }
+
+  /// 幂等灌入 1,304 词精确分层到 `vocab_book` / `vocab_book_word`。
+  static Future<int> seedIeltsCoreBook(
+    Database db, {
+    List<IeltsTierItem>? items,
+    DateTime? now,
+  }) async {
+    final sourceItems = items ?? IeltsTierBank.all;
+    final ts = FsrsScheduler.ensureUtc(now ?? DateTime.now()).millisecondsSinceEpoch;
+
+    await db.insert(
+      'vocab_book',
+      {
+        'id': ieltsCoreBookId,
+        'name': '雅思核心',
+        'description': '1,304 词分层：Tier 1A 优先主队列，Tier 2 挂靠，Tier 3 冷存档',
+        'created_at': ts,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await db.insert(
+      'vocab_book',
+      {
+        'id': favoritesBookId,
+        'name': '收藏本',
+        'description': '自加 / 导入词与星标重点词',
+        'created_at': ts,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+
+    if (sourceItems.isEmpty) return 0;
+
+    final existing = Sqflite.firstIntValue(
+          await db.rawQuery(
+            'SELECT COUNT(*) FROM vocab_book_word WHERE book_id = ?',
+            [ieltsCoreBookId],
+          ),
+        ) ??
+        0;
+    if (existing >= sourceItems.length) return 0;
+
+    final batch = db.batch();
+    for (var i = 0; i < sourceItems.length; i++) {
+      final item = sourceItems[i];
+      batch.insert(
+        'vocab_book_word',
+        {
+          'book_id': ieltsCoreBookId,
+          'word_key': item.wordKey,
+          'tier': item.tier,
+          'batch': item.batch,
+          'tier_order': item.order,
+          'headword': item.headword,
+          'family_words': item.familyWords.join(','),
+          'confusable': item.confusable,
+          'meaning': item.meaning,
+          'phonetic': item.phonetic,
+          'added_at': ts + i,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+    return sourceItems.length;
+  }
+
+  static Future<void> _seedIeltsBooks(Database db) async {
+    if (_tiersSeeded) return;
+    try {
+      await IeltsTierBank.ensureLoaded();
+      await seedIeltsCoreBook(db);
+    } catch (_) {
+      // 缺少资源时不阻塞打开库。
+    } finally {
+      _tiersSeeded = true;
     }
   }
 }
 
-/// 数据库不可用。UI 层据此显示错误态，不白屏。
+/// 数据库不可用。
 class DatabaseUnavailable implements Exception {
   DatabaseUnavailable(this.cause);
 

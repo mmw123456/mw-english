@@ -2,33 +2,197 @@ import 'package:material_ui/material_ui.dart';
 
 import 'liquid_glass.dart';
 
-/// 纸底调色板（v0.7.0 起全 App 只用这一套）。
+/// A+D 双色语义调色板（v0.15.0）。
 ///
-/// 底色是设计风格自带的纸 #F3F2EE，正文用墨 #0B0C10，其余全是墨的透明档。
-/// 不引第二个色相：背单词时视觉刺激越少越专注，颜色只出现在学习卡片页的
-/// 氛围层和点错态那一支粉上。
+/// - **日间 A（纸墨液态玻璃，默认）**：底 `#F3F2EE` / 卡 `#FAF9F5` / 墨 `#0B0C10`
+///   （18.55:1）/ 次墨 70%（7.28:1）/ 进度橙 `#E8490F`（主按钮 12% 橙 tint 玻璃 + 墨字 4.85:1，禁橙底白字）。
+/// - **夜间 D（静谧暗墨专注）**：底 `#0F1115` / 卡 `#181B22` / 纸白 `#ECEAE4`
+///   （14.32:1）/ 次字 `#A8ADB8`（7.66:1）/ 琥珀橙 `#FF7847`（主按钮深墨字 `#0F1115` 7.23:1，禁白字 2.62:1）。
 ///
-/// v0.7.4 例外：首页有了数据图形（进度环、学习热力图），一支蓝只做图元
-/// 填充，不碰文字、不做按钮、不扩散到别的页。
+/// 挂在 `ThemeData.extensions` 上，页面统一通过 `AppColors.of(context)` 读取。
+/// 保留原有 [AppColors] 静态日间常量，保证历史断言与纯函数测试零破坏。
+@immutable
+class AppPalette extends ThemeExtension<AppPalette> {
+  const AppPalette({
+    required this.isDark,
+    required this.background,
+    required this.surface,
+    required this.surfaceElevated,
+    required this.surfaceMuted,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textTertiary,
+    required this.textDisabled,
+    required this.divider,
+    required this.starred,
+    required this.accentBlue,
+    required this.ringOrange,
+    required this.ringTrack,
+    required this.primaryBtnBg,
+    required this.primaryBtnFg,
+    required this.primaryBtnBorder,
+    required this.heatmapEmpty,
+    required this.heatmapTodayBorder,
+    required this.wrongPink,
+    required this.glassBase,
+    required this.glassRim,
+    required this.glassTintAlpha,
+    required this.glassSelectedAlpha,
+    required this.rateAgainBg,
+    required this.rateAgainBorder,
+    required this.rateHardBg,
+    required this.rateHardBorder,
+    required this.rateGoodBg,
+    required this.rateGoodBorder,
+    required this.rateEasyBg,
+    required this.rateEasyBorder,
+    required this.confBg,
+    required this.confFg,
+  });
+
+  final bool isDark;
+  final Color background;
+  final Color surface;
+  final Color surfaceElevated;
+  final Color surfaceMuted;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textTertiary;
+  final Color textDisabled;
+  final Color divider;
+  final Color starred;
+  final Color accentBlue;
+  final Color ringOrange;
+  final Color ringTrack;
+  final Color primaryBtnBg;
+  final Color primaryBtnFg;
+  final Color primaryBtnBorder;
+  final Color heatmapEmpty;
+  final Color heatmapTodayBorder;
+  final Color wrongPink;
+  final Color glassBase;
+  final Color glassRim;
+  final double glassTintAlpha;
+  final double glassSelectedAlpha;
+  final Color rateAgainBg;
+  final Color rateAgainBorder;
+  final Color rateHardBg;
+  final Color rateHardBorder;
+  final Color rateGoodBg;
+  final Color rateGoodBorder;
+  final Color rateEasyBg;
+  final Color rateEasyBorder;
+  final Color confBg;
+  final Color confFg;
+
+  /// 日间 A：纸墨液态玻璃（默认）。
+  static const AppPalette light = AppPalette(
+    isDark: false,
+    background: LiquidGlass.paper,
+    surface: AppColors.surface,
+    surfaceElevated: Color(0xFFFFFFFF),
+    surfaceMuted: AppColors.surfaceMuted,
+    textPrimary: LiquidGlass.ink,
+    textSecondary: LiquidGlass.textSecondary,
+    textTertiary: AppColors.textTertiary,
+    textDisabled: LiquidGlass.textDisabled,
+    divider: AppColors.divider,
+    starred: AppColors.starred,
+    accentBlue: AppColors.accentBlue,
+    ringOrange: AppColors.ringOrange,
+    ringTrack: Color(0x1A0B0C10),
+    // 12% 橙 tint 玻璃 + 墨字（禁橙底白字 3.90:1）
+    primaryBtnBg: Color(0x1FE8490F),
+    primaryBtnFg: LiquidGlass.ink,
+    primaryBtnBorder: Color(0x57E8490F),
+    heatmapEmpty: AppColors.heatmapEmpty,
+    heatmapTodayBorder: AppColors.heatmapTodayBorder,
+    wrongPink: LiquidGlass.wrongPink,
+    glassBase: Colors.white,
+    glassRim: Colors.white,
+    glassTintAlpha: LiquidGlass.tint,
+    glassSelectedAlpha: LiquidGlass.tintSelected,
+    rateAgainBg: Color(0x1CFF2E7E),
+    rateAgainBorder: Color(0x4DFF2E7E),
+    rateHardBg: Color(0x1CE8490F),
+    rateHardBorder: Color(0x4DE8490F),
+    rateGoodBg: Color(0x1A2E4BFF),
+    rateGoodBorder: Color(0x472E4BFF),
+    rateEasyBg: Color(0x262BD9A0),
+    rateEasyBorder: Color(0x612BD9A0),
+    confBg: Color(0x1FFF2E7E),
+    confFg: Color(0xFFB81256),
+  );
+
+  /// 夜间 D：静谧暗墨专注。
+  static const AppPalette dark = AppPalette(
+    isDark: true,
+    background: Color(0xFF0F1115),
+    surface: Color(0xFF181B22),
+    surfaceElevated: Color(0xFF1E222B),
+    surfaceMuted: Color(0x14ECEAE4),
+    textPrimary: Color(0xFFECEAE4),
+    textSecondary: Color(0xFFA8ADB8),
+    textTertiary: Color(0xFF9399A6),
+    textDisabled: Color(0x66ECEAE4),
+    divider: Color(0x1FECEAE4),
+    starred: Color(0xFFE6B65C),
+    accentBlue: Color(0xFF5C7CFA),
+    ringOrange: Color(0xFFFF7847),
+    ringTrack: Color(0x1FECEAE4),
+    // 实色琥珀橙 + 深墨字 #0F1115（7.23:1，禁白字 2.62:1）
+    primaryBtnBg: Color(0xFFFF7847),
+    primaryBtnFg: Color(0xFF0F1115),
+    primaryBtnBorder: Color(0x00000000),
+    heatmapEmpty: Color(0x14ECEAE4),
+    heatmapTodayBorder: Color(0xB3ECEAE4),
+    wrongPink: Color(0xFFFF5C99),
+    glassBase: Color(0xFFECEAE4),
+    glassRim: Color(0xFFECEAE4),
+    glassTintAlpha: 0.07,
+    glassSelectedAlpha: 0.18,
+    rateAgainBg: Color(0x26FF5C99),
+    rateAgainBorder: Color(0x59FF5C99),
+    rateHardBg: Color(0x26FF7847),
+    rateHardBorder: Color(0x59FF7847),
+    rateGoodBg: Color(0x295C7CFA),
+    rateGoodBorder: Color(0x615C7CFA),
+    rateEasyBg: Color(0x2438E4AE),
+    rateEasyBorder: Color(0x5938E4AE),
+    confBg: Color(0x29FF7847),
+    confFg: Color(0xFFFF9A73),
+  );
+
+  @override
+  AppPalette copyWith({bool? isDark}) => this;
+
+  @override
+  AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
+    if (other is! AppPalette) return this;
+    return t < 0.5 ? this : other;
+  }
+}
+
+/// 纸底调色板（v0.7.0 起为日间 A 默认值；v0.15.0 新增 [AppColors.of] 支持 A+D 双色）。
 ///
-/// v0.7.5：首页按「暖 = 今天 / 进行中」分工 —— 进度环与主操作按钮走橙，
-/// 蓝只留在热力图上。橙不能直接用那支亮橙 #FF5A1F（纸上 2.78:1，图元线
-/// 3:1 都不到），压深一档到 #E8490F（纸上 3.48:1）。
-///
-/// 对比（WCAG，逐档实测，背景 = 纸 / 纸面卡）：
-/// - 墨：17.45 / 18.55
-/// - 次要墨 70%：7.08 / 7.29
-/// - 三级墨 62%：5.33 / 5.44
-/// - 进度蓝：5.26 / 5.59（图元够，不做正文小字）
-/// - 进度橙：3.48 / 3.70（图元线 ≥3:1 达标，同样不做正文小字）
+/// 静态常量保留日间 A 的确切色值，确保既有测试和纯函数零回归；
+/// UI 渲染一律优先走 `AppColors.of(context)` 以响应夜间 D 切换。
 class AppColors {
   const AppColors._();
+
+  /// 从当前 BuildContext 读取日间 A / 夜间 D 动态调色板。
+  static AppPalette of(BuildContext context) {
+    final ext = Theme.of(context).extension<AppPalette>();
+    if (ext != null) return ext;
+    return Theme.of(context).brightness == Brightness.dark
+        ? AppPalette.dark
+        : AppPalette.light;
+  }
 
   /// 页面底色 = 纸。
   static const Color background = LiquidGlass.paper;
 
   /// 纸面卡：比纸再亮一点点，靠这一点亮度和 0.5px 描边跟底分开。
-  /// 正文卡片用它，不用玻璃（玻璃只给控件层）。
   static const Color surface = Color(0xFFFAF9F5);
 
   /// 次级面：未选中的控件、内嵌块、遮盖占位条。墨 8%。
@@ -40,43 +204,27 @@ class AppColors {
   /// 次文字：墨 70%（纸上 7.08:1）。
   static const Color textSecondary = LiquidGlass.textSecondary;
 
-  /// 三级文字：墨 62%（纸上 5.33:1）。序号、音标、字段名用它。
-  /// v0.6.9 在学习页把三级并到了次要字，全量换纸底后重新拉开一档。
+  /// 三级文字：墨 62%（纸上 5.33:1）。
   static const Color textTertiary = Color(0x9E0B0C10);
 
-  /// 强调色：纸上不再有冷白，强调靠墨本身（选中 / 激活态就用它）。
+  /// 强调色。
   static const Color accent = LiquidGlass.ink;
 
   /// 分隔线、描边。墨 12%。
   static const Color divider = Color(0x1F0B0C10);
 
-  /// 星标：深琥珀。纸上的 #C8A96E 只有 1.9:1，图标也得看得见，所以压深。
+  /// 星标：深琥珀。
   static const Color starred = Color(0xFF9A6B00);
 
-  /// 进度蓝（v0.7.4）：学习热力图的单色阶。
-  ///
-  /// 纸上 5.26:1。只做图元（色块），**不做正文**——这仍是「不引第二个
-  /// 色相」那条规则的唯一豁免，扩展到别处要先问。
-  ///
-  /// v0.7.5 起从进度环上退下来：环改暖橙。蓝只给热力图，色阶本身不动。
+  /// 进度蓝（学习热力图单色阶）。
   static const Color accentBlue = Color(0xFF2E4BFF);
 
-  /// 进度橙（v0.7.5）：首页进度环填充 +「开始学习」按钮的 tint。
-  ///
-  /// 暖色代表「今天 / 进行中」，与热力图的蓝阶分工。纸上 3.48:1 —— 做
-  /// 12px 的环线达标（WCAG 非文本 3:1），但**不做正文小字**。
-  /// 不用亮橙 #FF5A1F：纸上只有 2.78:1，环线会糊在纸里。
+  /// 进度橙（首页进度环填充 +「开始学习」按钮 tint）。
   static const Color ringOrange = Color(0xFFE8490F);
 
-  /// 热力图空格底色（v0.7.5）：墨 5%。
-  ///
-  /// 原来空格用纸面卡底，边框只有 0.5px 墨 12%，整片颜色和卡片一样，
-  /// 远看像没加载出来。压一层 5% 墨，网格先立住；边框仍保留。
+  /// 热力图空格底色：墨 5%。
   static const Color heatmapEmpty = Color(0x0D0B0C10);
 
-  /// 热力图「今天」那格的描边（v0.7.5）：墨 60%，1.5px。
-  ///
-  /// 与 0.5px 墨 12% 的普通格线拉开一档，一眼能看出「今天」。用前景描边，
-  /// 不吃布局、不缩填充。
+  /// 热力图「今天」那格的描边：墨 60%，1.5px。
   static const Color heatmapTodayBorder = Color(0x990B0C10);
 }

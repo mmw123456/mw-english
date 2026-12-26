@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
 import '../theme/liquid_glass.dart';
 
-/// 查词搜索框（v0.11.0 从词库页抽出来，词库页与查词页共用一套）。
-///
-/// 搜索框是控件层 → 玻璃胶囊（v0.7.0）。列表行仍压纸、不上玻璃。
+/// 查词搜索框（词库页与查词页共用）。
 class SearchCapsule extends StatelessWidget {
   const SearchCapsule({
     required this.controller,
@@ -20,12 +18,11 @@ class SearchCapsule extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
   final String hint;
-
-  /// 从放大镜进来时置 true：直接弹键盘，少点一次。
   final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return GlassSurface(
@@ -34,21 +31,21 @@ class SearchCapsule extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          const Icon(Icons.search, size: 18, color: AppColors.textTertiary),
+          Icon(Icons.search, size: 18, color: p.textTertiary),
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
               controller: controller,
               onChanged: onChanged,
               autofocus: autofocus,
-              cursorColor: LiquidGlass.ink,
-              style: text.bodyMedium,
+              cursorColor: p.textPrimary,
+              style: text.bodyMedium?.copyWith(color: p.textPrimary),
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
                 hintText: hint,
                 hintStyle: text.bodyMedium?.copyWith(
-                  color: AppColors.textTertiary,
+                  color: p.textTertiary,
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
               ),
@@ -61,9 +58,9 @@ class SearchCapsule extends StatelessWidget {
               return GestureDetector(
                 onTap: onClear,
                 behavior: HitTestBehavior.opaque,
-                child: const Padding(
-                  padding: EdgeInsets.only(left: 8),
-                  child: Icon(Icons.close, size: 17, color: AppColors.textTertiary),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Icon(Icons.close, size: 17, color: p.textTertiary),
                 ),
               );
             },
@@ -74,7 +71,7 @@ class SearchCapsule extends StatelessWidget {
   }
 }
 
-/// 空态 / 未查到（v0.11.0 统一）：查词页的三种空态共用一套排版。
+/// 空态 / 未查到。
 class LookupEmptyState extends StatelessWidget {
   const LookupEmptyState({
     required this.icon,
@@ -89,6 +86,7 @@ class LookupEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Center(
       child: Padding(
@@ -96,19 +94,19 @@ class LookupEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 34, color: AppColors.textTertiary),
+            Icon(icon, size: 34, color: p.textTertiary),
             const SizedBox(height: 14),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: text.titleSmall?.copyWith(color: AppColors.textSecondary),
+              style: text.titleSmall?.copyWith(color: p.textSecondary),
             ),
             if (note != null) ...[
               const SizedBox(height: 8),
               Text(
                 note!,
                 textAlign: TextAlign.center,
-                style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
+                style: text.bodySmall?.copyWith(color: p.textTertiary),
               ),
             ],
           ],

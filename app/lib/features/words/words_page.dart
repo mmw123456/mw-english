@@ -11,18 +11,18 @@ import '../../app/widgets/search_capsule.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
+import '../../data/dao/vocab_book_dao.dart';
 import '../../data/dao/word_dao.dart';
 import '../../data/db/app_database.dart';
-import '../../data/models/killed_word.dart';
 import '../../data/lookup/lookup_service.dart';
+import '../../data/models/killed_word.dart';
 import '../../data/models/word_entry.dart';
+import '../../data/vocab/ielts_tier_bank.dart';
 import 'import_page.dart';
+import 'quick_screen_page.dart';
 import 'word_detail_page.dart';
 
-/// 词库页：我的词表 + 离线查词。
-///
-/// 数据来自本地 SQLite（assets/db/dict.sqlite 首次启动拷入）。
-/// 点任一词条进详情整页；顶部两个开关：排序（原序 / 随机 / 添加时间）与遮盖中文。
+/// 词库页（v0.15.0：多词本/分层筛选 + 听觉漏词 + 熟词快筛 + A+D 双色适配）。
 class WordsPage extends StatefulWidget {
   const WordsPage({super.key});
 
@@ -33,10 +33,9 @@ class WordsPage extends StatefulWidget {
 class _WordsPageState extends State<WordsPage>
     with AutomaticKeepAliveClientMixin {
   static const _dao = WordDao();
+  static const _bookDao = VocabBookDao();
   static const _settings = SettingsDao();
   static const _detailDao = DetailDao();
-
-  /// 统一查词（v0.11.0）。搜索框里的每次查询都走它，不再在这一页里手拼三条 SQL。
   static final _lookup = LookupService();
   static const _studyDao = StudyDao();
 
@@ -46,7 +45,6 @@ class _WordsPageState extends State<WordsPage>
   bool _loading = true;
   String? _error;
 
-  /// 设置变了、或词库变了（导入 / 恢复）都走这一条监听。
   late final Listenable _signals = Listenable.merge([
     AppSignals.settingsChanged,
     AppSignals.libraryChanged,
@@ -55,29 +53,19 @@ class _WordsPageState extends State<WordsPage>
   int _myCount = 0;
   int _addedCount = 0;
   int _dictCount = 0;
+  TierStats _tierStats = const TierStats();
   List<WordEntry> _myWords = const [];
   List<DictEntry> _addedWords = const [];
-
-  /// 每个词的当前箱位（v0.7.7）。没学过的词不在表里 → 按箱 0 画灰点。
-  /// 读失败时留空表，色点全部退成箱 0，不影响词库本身打开。
-  ///
-  /// v0.8.0：自加词也进调度，所以这张表同样适用于自加词；`AddedRow`
-  /// 不再固定画箱 0。
+  List<TierWordRowData> _filteredRows = const [];
   Map<String, int> _boxOf = const {};
-
-  /// 已斩的词（v0.8.0）。词库保留，这里给一个可展开的分组 + 行内「恢复」。
   List<KilledWord> _killed = const [];
-
-  /// 已斩分组是否展开。默认收起，不占词表空间。
   bool _showKilled = false;
 
-  /// 当前排序。三态循环，见 [_cycleOrder]。
+  /// `'all'` / `'1A'` / `'1B'` / `'2'` / `'3'` / `'audio_miss'`
+  String _filter = 'all';
+
   _OrderMode _order = _OrderMode.original;
-
-  /// 随机排序后的副本。随机态读它，数据库顺序不动。
   List<WordEntry> _shuffled = const [];
-
-  /// 添加时间序：820 词没有时间戳字段，序号就是收藏顺序，按序号倒序（820→1）。
   List<WordEntry> _byAddedAt = const [];
 
   bool _masked = false;
@@ -104,16 +92,12 @@ class _WordsPageState extends State<WordsPage>
     super.dispose();
   }
 
-  /// 设置页改了遮盖中文 / 每日目标后重读。遮盖是这一页的显示状态，
-  /// 目标不直接显示，但配额与箱位可能变，一起刷新不亏。
   void _onDataChanged() {
     if (!mounted) return;
     _loadBase();
     if (_searching && _query.isNotEmpty) _runSearch(_query);
   }
 
-  /// 划走再划回来不重建（v0.7.3）：搜索框内容、滚动位置、遮盖状态都在，
-  /// 也不重新读库。列表上下滑仍是自己的 ListView，只认纵向。
   @override
   bool get wantKeepAlive => true;
 
@@ -127,23 +111,33 @@ class _WordsPageState extends State<WordsPage>
       final words = await _dao.loadMyWords(limit: 1000);
       final added = await _dao.loadAddedWords();
       final masked = await _settings.maskChinese();
-      // 箱位读不到就不画色点，不能因为一张辅助表把整页打进错误态。
       var boxOf = const <String, int>{};
       try {
         boxOf = await _studyDao.boxByWord();
       } catch (_) {}
-      // 已斩列表同理：读不到就整组不出现，不拦词库。
       var killed = const <KilledWord>[];
       try {
         killed = await _studyDao.killedWords();
       } catch (_) {}
+      var tierStats = const TierStats();
+      try {
+        tierStats = await _bookDao.tierStats();
+      } catch (_) {}
+      var filtered = const <TierWordRowData>[];
+      if (_filter != 'all') {
+        try {
+          filtered = await _bookDao.loadByFilter(_filter);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _myCount = counts[0];
         _dictCount = counts[1];
         _addedCount = counts[2];
+        _tierStats = tierStats;
         _myWords = words;
         _addedWords = added;
+        _filteredRows = filtered;
         _byAddedAt = words.reversed.toList();
         _boxOf = boxOf;
         _killed = killed;
@@ -160,16 +154,29 @@ class _WordsPageState extends State<WordsPage>
     }
   }
 
+  Future<void> _selectFilter(String f) async {
+    if (_filter == f) return;
+    setState(() => _filter = f);
+    if (f == 'all') {
+      setState(() => _filteredRows = const []);
+      return;
+    }
+    try {
+      final rows = await _bookDao.loadByFilter(f);
+      if (!mounted) return;
+      setState(() => _filteredRows = rows);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _filteredRows = const []);
+    }
+  }
+
   List<WordEntry> _shuffle(List<WordEntry> src) {
     final list = List<WordEntry>.of(src);
     list.shuffle();
     return list;
   }
 
-  /// 排序三态循环（v0.6.2）：原序 → 随机 → 添加时间 → 原序。
-  ///
-  /// 只有进「随机」这一步重洗一次；「添加时间」和「原序」都是现成的顺序，
-  /// 不重洗、不写库。
   void _cycleOrder() {
     setState(() {
       _order = switch (_order) {
@@ -191,8 +198,6 @@ class _WordsPageState extends State<WordsPage>
     });
   }
 
-  /// 遮盖开着时点中文：没显示就显示，显示着就恢复遮盖（v0.6.2）。
-  /// 只在中文那一行接点击，行内其他地方仍走 [_openDetail]。
   void _toggleReveal(String key) => setState(() {
         if (!_revealed.remove(key)) _revealed.add(key);
       });
@@ -215,8 +220,6 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _runSearch(String q) async {
     try {
-      // v0.11.0：统一查词。规范化、中英分岔、三源并行与去重都在 LookupService 里，
-      // 这一页只是把三个来源的结果按自己的分组样式画出来。
       final hits = await _lookup.search(q);
       if (!mounted) return;
       setState(() {
@@ -238,8 +241,6 @@ class _WordsPageState extends State<WordsPage>
     }
   }
 
-  /// 打开导入页（v0.9.0）。导入页自己负责解析与预览，这里只接结果：
-  /// 真的写进去了就重读词库，并弹一句「导入了 N 个」。
   Future<void> _openImport() async {
     final imported = await Navigator.of(context).push<int>(
       MaterialPageRoute<int>(builder: (_) => const ImportPage()),
@@ -249,9 +250,17 @@ class _WordsPageState extends State<WordsPage>
     if (_searching && _query.isNotEmpty) _runSearch(_query);
     if (imported > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导入 $imported 个词，按添加顺序排进每日新词')),
+        SnackBar(content: Text('已导入 $imported 个词，按添加顺序排进收藏本')),
       );
     }
+  }
+
+  Future<void> _openQuickScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const QuickScreenPage()),
+    );
+    if (!mounted) return;
+    _loadBase();
   }
 
   Future<void> _openDetail(String wordKey, {String? displayWord}) async {
@@ -276,18 +285,24 @@ class _WordsPageState extends State<WordsPage>
 
   @override
   Widget build(BuildContext context) {
-    super.build(context); // AutomaticKeepAliveClientMixin 要求先调 super.build
+    super.build(context);
+    final p = AppColors.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('词库'),
         actions: [
-          // 导入词表（v0.9.0）：词库页唯一入口，不占 Tab、不上首页。
+          IconButton(
+            key: const ValueKey('quick-screen-entry'),
+            tooltip: '熟词快筛',
+            onPressed: _openQuickScreen,
+            icon: Icon(Icons.bolt_rounded, size: 20, color: p.textSecondary),
+          ),
           IconButton(
             key: const ValueKey('import-entry'),
             tooltip: '导入词表',
             onPressed: _openImport,
-            icon: const Icon(Icons.file_upload_outlined,
-                size: 20, color: AppColors.textSecondary),
+            icon: Icon(Icons.file_upload_outlined,
+                size: 20, color: p.textSecondary),
           ),
           IconButton(
             tooltip: _masked ? '取消遮盖中文' : '遮盖中文',
@@ -295,7 +310,7 @@ class _WordsPageState extends State<WordsPage>
             icon: Icon(
               _masked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
               size: 20,
-              color: _masked ? AppColors.textPrimary : AppColors.textSecondary,
+              color: _masked ? p.textPrimary : p.textSecondary,
             ),
           ),
         ],
@@ -303,7 +318,7 @@ class _WordsPageState extends State<WordsPage>
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
             child: SearchCapsule(
               key: const ValueKey('words-search'),
               controller: _searchCtrl,
@@ -358,24 +373,39 @@ class _WordsPageState extends State<WordsPage>
   }
 
   Widget _browse() {
+    if (_filter != 'all') {
+      return ListView.builder(
+        padding: ShellPadding.scroll(context),
+        itemCount: _filteredRows.length + 1,
+        itemBuilder: (context, i) {
+          if (i == 0) return _header();
+          final row = _filteredRows[i - 1];
+          return _TierWordRow(
+            data: row,
+            masked: _masked,
+            revealed: _revealed.contains('t-${row.wordKey}'),
+            onToggleMask: () => _toggleReveal('t-${row.wordKey}'),
+            onTap: () => _openDetail(row.wordKey, displayWord: row.wordKey),
+          );
+        },
+      );
+    }
+
     final myWords = switch (_order) {
       _OrderMode.original => _myWords,
       _OrderMode.random => _shuffled,
       _OrderMode.addedAt => _byAddedAt,
     };
 
-    // 「添加时间」：自加词（added_at 倒序）排在 820 词前面；其余两种排后面。
     final addedFirst = _order == _OrderMode.addedAt;
     final myOffset = addedFirst ? _addedWords.length : 0;
     final addedOffset = addedFirst ? 0 : myWords.length;
 
-    // 已斩分组（v0.8.0）紧跟在头部：一条可点的分组条，默认收起。
     final hasKilled = _killed.isNotEmpty;
     final killedRows = hasKilled && _showKilled ? _killed.length : 0;
     final headCount = 1 + (hasKilled ? 1 : 0) + killedRows;
 
     return ListView.builder(
-      // 底部 96 + 安全区：Tab 栏浮在内容上，最后一行别被挡住。
       padding: ShellPadding.scroll(context),
       itemCount: headCount + myWords.length + _addedWords.length,
       itemBuilder: (context, i) {
@@ -420,8 +450,51 @@ class _WordsPageState extends State<WordsPage>
     );
   }
 
-  /// 已斩分组条（v0.8.0）：点一下展开 / 收起，收起时不占词表空间。
+  Widget _filterBar() {
+    final p = AppColors.of(context);
+    final items = <(String, String)>[
+      ('all', '全部'),
+      ('1A', 'Tier 1A · ${_tierStats.tier1A}'),
+      ('1B', '1B · ${_tierStats.tier1B}'),
+      ('2', '挂靠 · ${_tierStats.tier2}'),
+      ('3', '冷存档 · ${_tierStats.tier3}'),
+      ('audio_miss', '听觉漏词 · ${_tierStats.audioMiss}'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (key, label) in items) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                key: ValueKey('tier-filter-$key'),
+                label: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: _filter == key ? FontWeight.w700 : FontWeight.w400,
+                    color: _filter == key
+                        ? (p.isDark ? p.primaryBtnFg : p.background)
+                        : p.textSecondary,
+                  ),
+                ),
+                selected: _filter == key,
+                selectedColor: p.isDark ? p.ringOrange : p.textPrimary,
+                backgroundColor: p.surfaceMuted,
+                side: BorderSide(color: p.divider, width: 0.5),
+                showCheckmark: false,
+                onSelected: (_) => _selectFilter(key),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _killedHeader() {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -432,35 +505,34 @@ class _WordsPageState extends State<WordsPage>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           decoration: BoxDecoration(
-            color: AppColors.surfaceMuted,
+            color: p.surfaceMuted,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             children: [
-              const Icon(Icons.block_rounded,
-                  size: 15, color: AppColors.textTertiary),
+              Icon(Icons.block_rounded, size: 15, color: p.textTertiary),
               const SizedBox(width: 8),
               Text(
                 '已斩',
                 style: text.labelMedium?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: AppColors.textTertiary,
+                  color: p.textTertiary,
                 ),
               ),
               const SizedBox(width: 6),
               Text(
                 '${_killed.length} 词',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: p.textTertiary),
               ),
               const Spacer(),
               Text(
                 _showKilled ? '收起' : '查看',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: p.textTertiary),
               ),
               Icon(
                 _showKilled ? Icons.expand_less : Icons.expand_more,
                 size: 16,
-                color: AppColors.textTertiary,
+                color: p.textTertiary,
               ),
             ],
           ),
@@ -469,8 +541,8 @@ class _WordsPageState extends State<WordsPage>
     );
   }
 
-  /// 列表头部：两张数量卡 + 排序切换。
   Widget _header() {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Column(
@@ -480,10 +552,12 @@ class _WordsPageState extends State<WordsPage>
           children: [
             Expanded(
               child: _LibCard(
-                label: '我的词表',
-                value: _addedCount > 0 ? '$_myCount+$_addedCount' : '$_myCount',
+                label: '雅思核心',
+                value: _tierStats.total > 0 ? '${_tierStats.total}' : '$_myCount',
                 unit: '词',
-                note: _addedCount > 0 ? '单词本 820 + 自加 $_addedCount' : '单词本 PDF 原序',
+                note: _tierStats.total > 0
+                    ? '1A ${_tierStats.tier1A} · 收藏 $_addedCount'
+                    : '单词本原序',
               ),
             ),
             const SizedBox(width: 12),
@@ -500,23 +574,29 @@ class _WordsPageState extends State<WordsPage>
             ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 14),
+        _filterBar(),
+        const SizedBox(height: 16),
         Row(
           children: [
-            // T2 区块标题：700 / 墨 62%（v0.7.9）。
             Text(
-              '词表',
+              _filter == 'all'
+                  ? '词表'
+                  : (_filter == 'audio_miss'
+                      ? '听觉漏词 · ${_filteredRows.length}'
+                      : '${IeltsTierBank.tierLabel(_filter)} · ${_filteredRows.length}'),
               style: text.labelMedium?.copyWith(
                 fontWeight: FontWeight.w700,
-                letterSpacing: 1.2,
-                color: AppColors.textTertiary,
+                letterSpacing: 1.0,
+                color: p.textTertiary,
               ),
             ),
             const Spacer(),
-            _OrderToggle(
-              mode: _order,
-              onTap: _cycleOrder,
-            ),
+            if (_filter == 'all')
+              _OrderToggle(
+                mode: _order,
+                onTap: _cycleOrder,
+              ),
           ],
         ),
         const SizedBox(height: 6),
@@ -578,10 +658,91 @@ class _WordsPageState extends State<WordsPage>
   }
 }
 
-/// 词表排序。三态循环：原序 → 随机 → 添加时间 → 原序（v0.6.2）。
+class _TierWordRow extends StatelessWidget {
+  const _TierWordRow({
+    required this.data,
+    required this.masked,
+    required this.revealed,
+    required this.onToggleMask,
+    required this.onTap,
+  });
+
+  final TierWordRowData data;
+  final bool masked;
+  final bool revealed;
+  final VoidCallback onToggleMask;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final text = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: BoxDot(box: data.box),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(data.wordKey, style: text.titleSmall),
+                      if (data.phonetic.isNotEmpty)
+                        Text(
+                          '/${data.phonetic}/',
+                          style: text.labelSmall?.copyWith(color: p.textTertiary),
+                        ),
+                      if (data.headword.isNotEmpty)
+                        Text(
+                          '挂靠 ${data.headword}',
+                          style: text.labelSmall?.copyWith(
+                            color: p.confFg,
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (data.audioMiss)
+                        Text(
+                          '听觉漏词',
+                          style: text.labelSmall?.copyWith(
+                            color: p.confFg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  _MeaningBlock(
+                    text: data.meaning.replaceAll('\n', ' '),
+                    masked: masked,
+                    revealed: revealed,
+                    onToggle: onToggleMask,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 enum _OrderMode { original, random, addedAt }
 
-/// 排序切换按钮。文案跟当前状态走；点一次进下一态，随机态每次进都重洗。
 class _OrderToggle extends StatelessWidget {
   const _OrderToggle({required this.mode, required this.onTap});
 
@@ -590,6 +751,7 @@ class _OrderToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     final on = mode != _OrderMode.original;
 
@@ -609,13 +771,13 @@ class _OrderToggle extends StatelessWidget {
             Icon(
               icon,
               size: 14,
-              color: on ? AppColors.accent : AppColors.textTertiary,
+              color: on ? p.textPrimary : p.textTertiary,
             ),
             const SizedBox(width: 5),
             Text(
               label,
               style: text.labelSmall?.copyWith(
-                color: on ? AppColors.accent : AppColors.textTertiary,
+                color: on ? p.textPrimary : p.textTertiary,
               ),
             ),
           ],
@@ -625,11 +787,6 @@ class _OrderToggle extends StatelessWidget {
   }
 }
 
-/// 我的词表的一行（v0.7.7 起公开）。
-///
-/// 公开是为了让 widget 测试能直接喂一份固定的箱位、断言色点颜色 ——
-/// [WordsPage] 本身依赖 sqflite，`flutter test` 里打不开库（踩坑 21），
-/// 从页面层测不到这一行。同 [TodayCard] 的处理方式。
 class WordRow extends StatelessWidget {
   const WordRow({
     required this.entry,
@@ -644,16 +801,13 @@ class WordRow extends StatelessWidget {
   final WordEntry entry;
   final VoidCallback onTap;
   final bool masked;
-
-  /// 当前箱位（v0.7.7）。没学过 = 0，画墨 35% 灰点。
   final int box;
-
-  /// 遮盖开着时，这一行当前是否已显示释义。
   final bool revealed;
   final VoidCallback onToggleMask;
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return InkWell(
@@ -669,12 +823,10 @@ class WordRow extends StatelessWidget {
               child: Text(
                 '${entry.no}',
                 style: AppTheme.numeric(
-                  text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                  text.labelSmall?.copyWith(color: p.textTertiary),
                 ),
               ),
             ),
-            // 箱位色点（v0.7.7）：序号与单词之间，8px 实心圆。
-            // 行高与释义排版不动，只是整行右移 16px。
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: BoxDot(box: box),
@@ -699,9 +851,7 @@ class WordRow extends StatelessWidget {
                         const SizedBox(width: 8),
                         Text(
                           '/${entry.phonetic}/',
-                          style: text.labelSmall?.copyWith(
-                            color: AppColors.textTertiary,
-                          ),
+                          style: text.labelSmall?.copyWith(color: p.textTertiary),
                         ),
                       ],
                     ],
@@ -723,10 +873,6 @@ class WordRow extends StatelessWidget {
   }
 }
 
-/// 自加词的一行（v0.7.7 起公开，原因同 [WordRow]）。
-///
-/// v0.8.0：自加词进同一套 Leitner 调度，箱位色点是**真实箱位**，
-/// 不再固定画箱 0 灰点（决策 107）。没学过 = 0，与 820 词同一支。
 class AddedRow extends StatelessWidget {
   const AddedRow({
     required this.entry,
@@ -745,12 +891,11 @@ class AddedRow extends StatelessWidget {
   final bool masked;
   final bool revealed;
   final VoidCallback onToggleMask;
-
-  /// 当前箱位（v0.8.0）。没学过 = 0，画墨 35% 灰点。
   final int box;
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return InkWell(
@@ -761,8 +906,10 @@ class AddedRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(width: 34, child: Icon(Icons.bookmark_rounded, size: 12, color: AppColors.textTertiary)),
-            // 自加词也进调度（v0.8.0），色点画真实箱位；没学过 = 箱 0 灰点。
+            SizedBox(
+              width: 34,
+              child: Icon(Icons.bookmark_rounded, size: 12, color: p.textTertiary),
+            ),
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: BoxDot(box: box),
@@ -776,11 +923,18 @@ class AddedRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: [
-                      Flexible(child: Text(entry.word, style: text.titleSmall, overflow: TextOverflow.ellipsis)),
+                      Flexible(
+                        child: Text(
+                          entry.word,
+                          style: text.titleSmall,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         '自加',
-                        style: text.labelSmall?.copyWith(color: AppColors.textTertiary, fontSize: 10),
+                        style: text.labelSmall
+                            ?.copyWith(color: p.textTertiary, fontSize: 12),
                       ),
                     ],
                   ),
@@ -797,7 +951,7 @@ class AddedRow extends StatelessWidget {
             IconButton(
               onPressed: onRemove,
               tooltip: '从我的词表移除',
-              icon: const Icon(Icons.close, size: 15, color: AppColors.textTertiary),
+              icon: Icon(Icons.close, size: 15, color: p.textTertiary),
             ),
           ],
         ),
@@ -806,10 +960,6 @@ class AddedRow extends StatelessWidget {
   }
 }
 
-/// 已斩的一行（v0.8.0）。公开原因同 [WordRow]：`WordsPage` 依赖 sqflite，
-/// widget 测试只能单独喂这一行。
-///
-/// 行首仍画箱位点：斩只改队列状态，不改箱位；恢复后回到原来的箱。
 class KilledRow extends StatelessWidget {
   const KilledRow({
     required this.entry,
@@ -828,6 +978,7 @@ class KilledRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Padding(
@@ -835,10 +986,9 @@ class KilledRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(
+          SizedBox(
             width: 34,
-            child: Icon(Icons.block_rounded,
-                size: 12, color: AppColors.textTertiary),
+            child: Icon(Icons.block_rounded, size: 12, color: p.textTertiary),
           ),
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -864,8 +1014,7 @@ class KilledRow extends StatelessWidget {
                       const SizedBox(width: 8),
                       Text(
                         '/${entry.phonetic}/',
-                        style: text.labelSmall
-                            ?.copyWith(color: AppColors.textTertiary),
+                        style: text.labelSmall?.copyWith(color: p.textTertiary),
                       ),
                     ],
                     if (entry.isAdded) ...[
@@ -873,8 +1022,8 @@ class KilledRow extends StatelessWidget {
                       Text(
                         '自加',
                         style: text.labelSmall?.copyWith(
-                          color: AppColors.textTertiary,
-                          fontSize: 10,
+                          color: p.textTertiary,
+                          fontSize: 12,
                         ),
                       ),
                     ],
@@ -895,7 +1044,7 @@ class KilledRow extends StatelessWidget {
             key: ValueKey('restore-${entry.wordKey}'),
             onPressed: onRestore,
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.textSecondary,
+              foregroundColor: p.textSecondary,
               minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -905,7 +1054,10 @@ class KilledRow extends StatelessWidget {
             ),
             child: Text(
               '恢复',
-              style: text.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: text.labelSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: p.textSecondary,
+              ),
             ),
           ),
         ],
@@ -931,6 +1083,7 @@ class _DictRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return InkWell(
@@ -956,7 +1109,7 @@ class _DictRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     '/${entry.phonetic}/',
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: p.textTertiary),
                   ),
                 ],
               ],
@@ -975,12 +1128,6 @@ class _DictRow extends StatelessWidget {
   }
 }
 
-/// 释义那一行，三种状态（v0.6.2）：
-/// - 没开遮盖：正常显示，点了进详情页（由外层 InkWell 接）
-/// - 遮盖且未显示：一条灰条 +「点一下显示」
-/// - 遮盖且已显示：显示释义本身，再点同一处恢复遮盖
-///
-/// 只有文字这一块接点击，行内其他地方仍归外层跳详情页，两者不冲突。
 class _MeaningBlock extends StatelessWidget {
   const _MeaningBlock({
     required this.text,
@@ -1017,6 +1164,7 @@ class _MaskChineseLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -1026,7 +1174,7 @@ class _MaskChineseLine extends StatelessWidget {
             width: 96,
             height: 11,
             decoration: BoxDecoration(
-              color: AppColors.surfaceMuted,
+              color: p.surfaceMuted,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
@@ -1036,7 +1184,7 @@ class _MaskChineseLine extends StatelessWidget {
             style: Theme.of(context)
                 .textTheme
                 .labelSmall
-                ?.copyWith(color: AppColors.textTertiary, fontSize: 10),
+                ?.copyWith(color: p.textTertiary, fontSize: 12),
           ),
         ],
       ),
@@ -1051,6 +1199,7 @@ class _GroupLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
@@ -1058,7 +1207,7 @@ class _GroupLabel extends StatelessWidget {
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
               fontWeight: FontWeight.w700,
               letterSpacing: 1.2,
-              color: AppColors.textTertiary,
+              color: p.textTertiary,
             ),
       ),
     );
@@ -1078,6 +1227,7 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Center(
@@ -1086,11 +1236,11 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 34, color: AppColors.textTertiary),
+            Icon(icon, size: 34, color: p.textTertiary),
             const SizedBox(height: 14),
             Text(
               title,
-              style: text.titleSmall?.copyWith(color: AppColors.textSecondary),
+              style: text.titleSmall?.copyWith(color: p.textSecondary),
             ),
             const SizedBox(height: 6),
             Text(note, style: text.bodySmall, textAlign: TextAlign.center),
@@ -1116,19 +1266,20 @@ class _LibCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: p.surface,
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-        border: Border.all(color: AppColors.divider, width: 0.5),
+        border: Border.all(color: p.divider, width: 0.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: text.labelSmall),
+          Text(label, style: text.labelSmall?.copyWith(color: p.textTertiary)),
           const SizedBox(height: 10),
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -1136,11 +1287,14 @@ class _LibCard extends StatelessWidget {
             children: [
               Text(value, style: AppTheme.numeric(text.headlineSmall)),
               const SizedBox(width: 3),
-              Text(unit, style: text.labelSmall),
+              Text(unit, style: text.labelSmall?.copyWith(color: p.textTertiary)),
             ],
           ),
           const SizedBox(height: 6),
-          Text(note, style: text.labelSmall?.copyWith(fontSize: 10)),
+          Text(
+            note,
+            style: text.labelSmall?.copyWith(fontSize: 12, color: p.textTertiary),
+          ),
         ],
       ),
     );

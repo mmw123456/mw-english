@@ -4,20 +4,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
-import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/spelling_dao.dart';
 import '../../data/spelling/spelling_round.dart';
 import '../../data/tts/speech.dart';
 import '../words/word_detail_page.dart';
 
 /// 纸面卡：与详情页 / 设置页同一套（比纸亮一点 + 0.5px 描边）。
-const BoxDecoration _paperCard = BoxDecoration(
-  color: AppColors.surface,
-  borderRadius: BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
-  border: Border.fromBorderSide(
-    BorderSide(color: AppColors.divider, width: 0.5),
-  ),
-);
+BoxDecoration _paperCard(BuildContext context) {
+  final p = AppColors.of(context);
+  return BoxDecoration(
+    color: p.surface,
+    borderRadius: const BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
+    border: Border.fromBorderSide(BorderSide(color: p.divider, width: 0.5)),
+  );
+}
 
 /// 听音拼写整页（v0.13.0）。
 ///
@@ -267,7 +267,7 @@ class _SpellingPageState extends State<SpellingPage> {
         Text(
           '第 ${_index + 1} / ${_items.length} 题',
           // T4 次要：400 / 墨 62%（字重与颜色两个维度，v0.7.9）。
-          style: text.labelMedium?.copyWith(color: AppColors.textTertiary),
+          style: text.labelMedium?.copyWith(color: AppColors.of(context).textTertiary),
         ),
         const SizedBox(width: 12),
         // 用 Expanded + 右对齐而不是 Spacer + Text：系统字号放大时右半边
@@ -278,7 +278,7 @@ class _SpellingPageState extends State<SpellingPage> {
             textAlign: TextAlign.right,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
           ),
         ),
       ],
@@ -303,26 +303,26 @@ class _SpellingPageState extends State<SpellingPage> {
       style: text.titleLarge,
       decoration: InputDecoration(
         hintText: '把听到的词拼在这里',
-        hintStyle: text.bodyMedium?.copyWith(color: AppColors.textTertiary),
+        hintStyle: text.bodyMedium?.copyWith(color: AppColors.of(context).textTertiary),
         filled: true,
-        fillColor: AppColors.surface,
+        fillColor: AppColors.of(context).surface,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.divider, width: 0.5),
+          borderSide: BorderSide(color: AppColors.of(context).divider, width: 0.5),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.divider, width: 0.5),
+          borderSide: BorderSide(color: AppColors.of(context).divider, width: 0.5),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: LiquidGlass.ink, width: 1),
+          borderSide: BorderSide(color: AppColors.of(context).textPrimary, width: 1),
         ),
         disabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.divider, width: 0.5),
+          borderSide: BorderSide(color: AppColors.of(context).divider, width: 0.5),
         ),
       ),
     );
@@ -344,7 +344,7 @@ class _AccuracyLine extends StatelessWidget {
           ? '累计正确率：还没有拼写记录'
           : '累计正确率 $percent% · ${stats.rounds} 轮 ${stats.total} 题',
       key: const ValueKey('spelling-accuracy'),
-      style: text.labelMedium?.copyWith(color: AppColors.textSecondary),
+      style: text.labelMedium?.copyWith(color: AppColors.of(context).textSecondary),
     );
   }
 }
@@ -360,12 +360,12 @@ class _DrillCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
-      decoration: _paperCard,
+      decoration: _paperCard(context),
       child: Column(
         children: [
           Text(
             '听音拼写',
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
           ),
           const SizedBox(height: 16),
           Semantics(
@@ -378,14 +378,14 @@ class _DrillCard extends StatelessWidget {
               child: Container(
                 width: 64,
                 height: 64,
-                decoration: const BoxDecoration(
-                  color: AppColors.background,
+                decoration: BoxDecoration(
+                  color: AppColors.of(context).background,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.volume_up_rounded,
                   size: 28,
-                  color: AppColors.textPrimary,
+                  color: AppColors.of(context).textPrimary,
                 ),
               ),
             ),
@@ -393,7 +393,7 @@ class _DrillCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             '重听不限次数，不扣分',
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
           ),
         ],
       ),
@@ -427,14 +427,14 @@ class _Feedback extends StatelessWidget {
     return Container(
       key: const ValueKey('spelling-feedback'),
       padding: const EdgeInsets.all(18),
-      decoration: _paperCard,
+      decoration: _paperCard(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             ok ? '对了' : '错了',
             style: text.titleMedium?.copyWith(
-              color: ok ? AppColors.textPrimary : LiquidGlass.wrongPink,
+              color: ok ? AppColors.of(context).textPrimary : AppColors.of(context).wrongPink,
             ),
           ),
           const SizedBox(height: 8),
@@ -457,14 +457,14 @@ class _Feedback extends StatelessWidget {
               Text(
                 item.meaning,
                 key: const ValueKey('spelling-meaning'),
-                style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+                style: text.bodySmall?.copyWith(color: AppColors.of(context).textSecondary),
               ),
             ],
             const SizedBox(height: 10),
             Text(
               attempt.input.isEmpty ? '你拼的是（空）' : '你拼的是 ${attempt.input}',
               key: const ValueKey('spelling-yours'),
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
             ),
           ],
           const SizedBox(height: 16),
@@ -523,7 +523,7 @@ class SpellingSummary extends StatelessWidget {
           key: const ValueKey('spelling-summary'),
           width: double.infinity,
           padding: const EdgeInsets.all(20),
-          decoration: _paperCard,
+          decoration: _paperCard(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -587,7 +587,7 @@ class _WrongRow extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final item = attempt.item;
     return Material(
-      color: AppColors.surface,
+      color: AppColors.of(context).surface,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         key: ValueKey('spelling-wrong-${item.wordKey}'),
@@ -606,7 +606,7 @@ class _WrongRow extends StatelessWidget {
                           ? '你拼的是（空）'
                           : '你拼的是 ${attempt.input}',
                       style: text.labelSmall
-                          ?.copyWith(color: AppColors.textTertiary),
+                          ?.copyWith(color: AppColors.of(context).textTertiary),
                     ),
                     const SizedBox(height: 4),
                     Text(item.word, style: text.titleMedium),
@@ -618,16 +618,16 @@ class _WrongRow extends StatelessWidget {
                           if (item.meaning.isNotEmpty) item.meaning,
                         ].join('  '),
                         style: text.bodySmall
-                            ?.copyWith(color: AppColors.textSecondary),
+                            ?.copyWith(color: AppColors.of(context).textSecondary),
                       ),
                     ],
                   ],
                 ),
               ),
-              const Icon(
+              Icon(
                 Icons.chevron_right_rounded,
                 size: 18,
-                color: AppColors.textTertiary,
+                color: AppColors.of(context).textTertiary,
               ),
             ],
           ),
@@ -657,7 +657,7 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '先去学今天的词，回来再拼。',
-              style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+              style: text.bodySmall?.copyWith(color: AppColors.of(context).textSecondary),
             ),
           ],
         ),

@@ -133,6 +133,7 @@ class _ReadingPageState extends State<ReadingPage>
   }
 
   Widget _buildBody(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     if (_loadError != null) {
@@ -142,7 +143,7 @@ class _ReadingPageState extends State<ReadingPage>
           child: Text(
             _loadError!,
             textAlign: TextAlign.center,
-            style: text.bodySmall?.copyWith(color: AppColors.textSecondary, height: 1.7),
+            style: text.bodySmall?.copyWith(color: p.textSecondary, height: 1.7),
           ),
         ),
       );
@@ -153,20 +154,20 @@ class _ReadingPageState extends State<ReadingPage>
         padding: ShellPadding.scroll(context),
         children: [
           const SizedBox(height: 40),
-          Icon(Icons.auto_stories_outlined, size: 36, color: AppColors.textTertiary),
+          Icon(Icons.auto_stories_outlined, size: 36, color: p.textTertiary),
           const SizedBox(height: 18),
           Text(
             '还没有文章',
             textAlign: TextAlign.center,
-            style: text.titleMedium?.copyWith(color: AppColors.textSecondary),
+            style: text.titleMedium?.copyWith(color: p.textSecondary),
           ),
           const SizedBox(height: 10),
           Text(
-            '按你的词库生成短文：每篇 25 个词、350–500 词，\n'
+            '按词库生成短文：每篇 25 个词、350–500 词，\n'
             '目标词在正文里加粗，双击能查意思。\n'
-            '只有你点「生成下一篇」时才联网，一次一篇。',
+            '只有手动点击「生成下一篇」时才联网，一次一篇。',
             textAlign: TextAlign.center,
-            style: text.bodySmall?.copyWith(color: AppColors.textSecondary, height: 1.8),
+            style: text.bodySmall?.copyWith(color: p.textSecondary, height: 1.8),
           ),
           const SizedBox(height: 28),
           _GenerateButton(
@@ -186,7 +187,7 @@ class _ReadingPageState extends State<ReadingPage>
     final rest = _articles.skip(1).toList();
 
     return RefreshIndicator(
-      color: AppColors.textSecondary,
+      color: p.textSecondary,
       onRefresh: _load,
       child: ListView(
         padding: ShellPadding.scroll(context),
@@ -225,14 +226,14 @@ class _ReadingPageState extends State<ReadingPage>
             Text(
               '再生成几篇，往期文章会列在这里。',
               textAlign: TextAlign.center,
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(color: p.textTertiary),
             ),
           ],
           const SizedBox(height: 8),
           Text(
             '文章由 DeepSeek 生成，只存在本机。断网也能读。',
             textAlign: TextAlign.center,
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: p.textTertiary),
           ),
         ],
       ),
@@ -240,7 +241,6 @@ class _ReadingPageState extends State<ReadingPage>
   }
 }
 
-/// 段落小标题：与设置页的 `_GroupLabel` 同一套观感（12px、次要墨、字距略开）。
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.text);
 
@@ -248,12 +248,13 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Text(
         text,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: AppColors.textSecondary,
+          color: p.textSecondary,
           letterSpacing: 0.6,
         ),
       ),
@@ -261,7 +262,6 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-/// 一张文章卡。
 class _ArticleCard extends StatelessWidget {
   const _ArticleCard({
     super.key,
@@ -276,6 +276,7 @@ class _ArticleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Material(
@@ -286,9 +287,9 @@ class _ArticleCard extends StatelessWidget {
         child: Container(
           padding: EdgeInsets.all(featured ? 18 : 16),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: p.surface,
             borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            border: Border.all(color: AppColors.divider, width: 0.5),
+            border: Border.all(color: p.divider, width: 0.5),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,8 +300,8 @@ class _ArticleCard extends StatelessWidget {
                     Container(
                       width: 6,
                       height: 6,
-                      decoration: const BoxDecoration(
-                        color: AppColors.ringOrange,
+                      decoration: BoxDecoration(
+                        color: p.ringOrange,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -312,7 +313,7 @@ class _ArticleCard extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: (featured ? text.titleMedium : text.bodyLarge)?.copyWith(
-                        color: AppColors.textPrimary,
+                        color: p.textPrimary,
                         height: 1.35,
                       ),
                     ),
@@ -323,7 +324,7 @@ class _ArticleCard extends StatelessWidget {
               Text(
                 '${article.targetWords.length} 个目标词 · ${article.wordCount} 词 · '
                 '生词率 ${article.rarePercent}% · ${formatDate(article.createdAt)}',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: p.textTertiary),
               ),
               if (featured) ...[
                 const SizedBox(height: 12),
@@ -332,7 +333,7 @@ class _ArticleCard extends StatelessWidget {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: text.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: p.textSecondary,
                     height: 1.75,
                   ),
                 ),
@@ -345,10 +346,6 @@ class _ArticleCard extends StatelessWidget {
   }
 }
 
-/// 「生成下一篇」——列表里那颗按钮。
-///
-/// 生成中禁用并显示阶段文案（挑词 / 生成 / 重写 / 保存），
-/// 不让用户连点两次把两份钱都花了。
 class _GenerateButton extends StatelessWidget {
   const _GenerateButton({
     required this.generating,
@@ -362,6 +359,7 @@ class _GenerateButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Material(
@@ -373,9 +371,9 @@ class _GenerateButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
           decoration: BoxDecoration(
-            color: generating ? AppColors.surfaceMuted : AppColors.surface,
+            color: generating ? p.surfaceMuted : p.surface,
             borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            border: Border.all(color: AppColors.divider, width: 0.5),
+            border: Border.all(color: p.divider, width: 0.5),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -387,14 +385,14 @@ class _GenerateButton extends StatelessWidget {
                   child: CircularProgressIndicator(strokeWidth: 1.6),
                 )
               else
-                Icon(Icons.auto_awesome_outlined, size: 17, color: AppColors.textSecondary),
+                Icon(Icons.auto_awesome_outlined, size: 17, color: p.textSecondary),
               const SizedBox(width: 10),
               Flexible(
                 child: Text(
                   generating ? (stageText.isEmpty ? '正在生成…' : stageText) : '生成下一篇',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                  style: text.bodyMedium?.copyWith(color: p.textSecondary),
                 ),
               ),
             ],
@@ -405,9 +403,6 @@ class _GenerateButton extends StatelessWidget {
   }
 }
 
-/// 页内错误条：一句人话 + 关闭。
-///
-/// 不用 SnackBar —— 底部 Tab 栏浮在内容上，SnackBar 容易被压住看不到。
 class _ErrorNote extends StatelessWidget {
   const _ErrorNote({required this.message, required this.onClose});
 
@@ -416,24 +411,25 @@ class _ErrorNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
       decoration: BoxDecoration(
-        color: AppColors.surfaceMuted,
+        color: p.surfaceMuted,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline, size: 16, color: AppColors.textSecondary),
+          Icon(Icons.info_outline, size: 16, color: p.textSecondary),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
               style: text.labelSmall?.copyWith(
-                color: AppColors.textSecondary,
+                color: p.textSecondary,
                 height: 1.6,
               ),
             ),
@@ -444,7 +440,7 @@ class _ErrorNote extends StatelessWidget {
             iconSize: 16,
             visualDensity: VisualDensity.compact,
             tooltip: '知道了',
-            icon: const Icon(Icons.close, color: AppColors.textTertiary),
+            icon: Icon(Icons.close, color: p.textTertiary),
           ),
         ],
       ),

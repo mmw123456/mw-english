@@ -7,19 +7,19 @@ import '../../app/app_signals.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
-import '../../app/theme/liquid_glass.dart';
 import '../../data/dao/import_dao.dart';
 import '../../data/import/document_readers.dart';
 import '../../data/import/import_service.dart';
 
 /// 纸面卡：与设置页、详情页同一套（比纸亮一点 + 0.5px 描边）。
-const BoxDecoration _paperCard = BoxDecoration(
-  color: AppColors.surface,
-  borderRadius: BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
-  border: Border.fromBorderSide(
-    BorderSide(color: AppColors.divider, width: 0.5),
-  ),
-);
+BoxDecoration _paperCard(BuildContext context) {
+  final p = AppColors.of(context);
+  return BoxDecoration(
+    color: p.surface,
+    borderRadius: const BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
+    border: Border.fromBorderSide(BorderSide(color: p.divider, width: 0.5)),
+  );
+}
 
 /// 导入词表（v0.9.0）。
 ///
@@ -354,7 +354,7 @@ class _ImportPageState extends State<ImportPage> {
           '逗号或分号分隔、Tab 分隔。短语会整串保留。\n'
           '解析完先进预览，勾选确认后才写进词库。老版 .doc 请另存为 .docx。',
           style: text.labelSmall?.copyWith(
-            color: AppColors.textTertiary,
+            color: AppColors.of(context).textTertiary,
             height: 1.6,
           ),
         ),
@@ -386,7 +386,7 @@ class _ImportPageState extends State<ImportPage> {
           const SizedBox(height: 6),
           Text(
             '全程在本机解析，不上传文件、不联网',
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+            style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
           ),
         ],
       ),
@@ -444,8 +444,8 @@ class _ImportPageState extends State<ImportPage> {
                           overflow: TextOverflow.ellipsis,
                           style: text.labelSmall?.copyWith(
                             color: item.meaning == ImportService.missingMeaning
-                                ? AppColors.textTertiary
-                                : AppColors.textSecondary,
+                                ? AppColors.of(context).textTertiary
+                                : AppColors.of(context).textSecondary,
                           ),
                         ),
                       ],
@@ -456,8 +456,8 @@ class _ImportPageState extends State<ImportPage> {
               IconButton(
                 tooltip: '改这一条',
                 onPressed: () => _edit(idx),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                color: AppColors.textTertiary,
+                icon: Icon(Icons.edit_outlined, size: 18),
+                color: AppColors.of(context).textTertiary,
               ),
               IconButton(
                 tooltip: '不要这个',
@@ -471,8 +471,8 @@ class _ImportPageState extends State<ImportPage> {
                       if (s < idx) s else if (s > idx) s - 1,
                   };
                 }),
-                icon: const Icon(Icons.close_rounded, size: 18),
-                color: AppColors.textTertiary,
+                icon: Icon(Icons.close_rounded, size: 18),
+                color: AppColors.of(context).textTertiary,
               ),
             ],
           ),
@@ -499,13 +499,13 @@ class _ImportPageState extends State<ImportPage> {
             preview.fileName,
             style: text.labelMedium?.copyWith(
               fontWeight: FontWeight.w700,
-              color: AppColors.textSecondary,
+              color: AppColors.of(context).textSecondary,
             ),
           ),
           const SizedBox(height: 6),
           Text(
             parts.join(' · '),
-            style: text.labelSmall?.copyWith(color: AppColors.textTertiary, height: 1.5),
+            style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary, height: 1.5),
           ),
         ],
       ),
@@ -528,14 +528,14 @@ class _ImportPageState extends State<ImportPage> {
                   '没认出来的 ${preview.unparsedLines.length} 行',
                   style: text.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textTertiary,
+                    color: AppColors.of(context).textTertiary,
                   ),
                 ),
                 const SizedBox(width: 4),
                 Icon(
                   _showUnparsed ? Icons.expand_less : Icons.expand_more,
                   size: 16,
-                  color: AppColors.textTertiary,
+                  color: AppColors.of(context).textTertiary,
                 ),
               ],
             ),
@@ -547,13 +547,13 @@ class _ImportPageState extends State<ImportPage> {
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
                   line,
-                  style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                  style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                 ),
               ),
             if (preview.unparsedLines.length > 50)
               Text(
                 '（只显示前 50 行）',
-                style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
               ),
           ],
         ],
@@ -604,7 +604,7 @@ class _OptionCard extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: Ink(
-        decoration: _paperCard,
+        decoration: _paperCard(context),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(AppTheme.cardRadius),
@@ -612,7 +612,7 @@ class _OptionCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             child: Row(
               children: [
-                Icon(icon, size: 22, color: AppColors.textSecondary),
+                Icon(icon, size: 22, color: AppColors.of(context).textSecondary),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -623,15 +623,15 @@ class _OptionCard extends StatelessWidget {
                       Text(
                         subtitle,
                         style: text.labelSmall?.copyWith(
-                          color: AppColors.textTertiary,
+                          color: AppColors.of(context).textTertiary,
                           height: 1.45,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded,
-                    size: 20, color: AppColors.textTertiary),
+                Icon(Icons.chevron_right_rounded,
+                    size: 20, color: AppColors.of(context).textTertiary),
               ],
             ),
           ),
@@ -653,13 +653,13 @@ class _ErrorBox extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: LiquidGlass.wrongPink.withValues(alpha: 0.10),
+        color: AppColors.of(context).wrongPink.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.info_outline_rounded, size: 18, color: LiquidGlass.wrongPink),
+          Icon(Icons.info_outline_rounded, size: 18, color: AppColors.of(context).wrongPink),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

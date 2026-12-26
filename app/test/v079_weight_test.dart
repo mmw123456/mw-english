@@ -190,7 +190,7 @@ void main() {
       await pump(tester, const StudyTagPill(label: '今日重测', emphasized: true));
 
       final style = styleOf(tester, find.text('今日重测'));
-      expect(style.fontSize, 13);
+      expect(style.fontSize, 14);
       expect(style.fontWeight, FontWeight.w700);
       expect(style.color, LiquidGlass.ink);
     });
@@ -324,7 +324,7 @@ void main() {
       await pump(tester, const StudyTagPill(label: '旧复习'));
 
       final style = styleOf(tester, find.text('旧复习'));
-      expect(style.fontSize, 11);
+      expect(style.fontSize, 12);
       expect(style.fontWeight, FontWeight.w400);
       expect(style.color, AppColors.textTertiary);
     });

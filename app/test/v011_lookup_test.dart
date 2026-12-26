@@ -7,6 +7,7 @@ import 'package:mw_english/data/models/study_card.dart';
 import 'package:mw_english/data/models/word_detail.dart';
 import 'package:mw_english/data/models/word_entry.dart';
 import 'package:mw_english/data/study/leitner.dart';
+import 'package:mw_english/data/study/study_mode.dart';
 import 'package:mw_english/features/lookup/lookup_page.dart';
 import 'package:mw_english/features/lookup/lookup_result_card.dart';
 import 'package:mw_english/features/study/study_session_page.dart';
@@ -808,7 +809,10 @@ void main() {
 
     testWidgets('会话页点放大镜 → 进查词页 → 返回后还是同一张卡、还没作答', (tester) async {
       await tester.pumpWidget(
-        _app(StudySessionPage(debugSessionBuilder: () => _session(2))),
+        _app(StudySessionPage(
+          initialMode: StudyMode.choice,
+          debugSessionBuilder: () => _session(2),
+        )),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

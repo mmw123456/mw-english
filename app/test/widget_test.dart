@@ -14,12 +14,12 @@ void main() {
     expect(find.text('开始学习'), findsOneWidget);
   });
 
-  testWidgets('学习页显示每日目标 30 词', (WidgetTester tester) async {
+  testWidgets('学习页显示双队列默认每日目标 20 词', (WidgetTester tester) async {
     await tester.pumpWidget(const MwEnglishApp());
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('目标 30 词'), findsOneWidget);
-    expect(find.text('/ 30'), findsOneWidget);
+    expect(find.text('目标 20 词'), findsOneWidget);
+    expect(find.text('/ 20'), findsOneWidget);
   });
 
   testWidgets('切到词库页', (WidgetTester tester) async {
@@ -33,13 +33,13 @@ void main() {
     expect(find.text('查词，中英均可'), findsOneWidget);
   });
 
-  testWidgets('我的页显示学习计划每日 30 词', (WidgetTester tester) async {
+  testWidgets('我的页显示双队列配比核心 14 + 收藏 6', (WidgetTester tester) async {
     await tester.pumpWidget(const MwEnglishApp());
 
     await tester.tap(find.text('我的'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('每日 30 词'), findsOneWidget);
+    expect(find.text('核心 14 + 收藏 6'), findsOneWidget);
   });
 }

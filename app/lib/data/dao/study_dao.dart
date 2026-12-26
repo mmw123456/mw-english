@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fsrs/fsrs.dart' as fsrs;
 import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
 
 import '../../app/app_defaults.dart';
@@ -8,9 +9,12 @@ import '../db/app_database.dart';
 import '../models/killed_word.dart';
 import '../models/study_card.dart';
 import '../study/choice_options.dart';
+import '../study/fsrs_scheduler.dart';
 import '../study/leitner.dart';
 import '../study/mastery.dart';
+import '../study/study_mode.dart';
 import '../study/word_lexicon.dart';
+import '../vocab/ielts_tier_bank.dart';
 import 'settings_dao.dart';
 
 /// 今日概况。学习页顶部卡片读这个。
@@ -24,40 +28,28 @@ class TodayStats {
     required this.mastered,
     required this.gapDays,
     required this.reduced,
+    this.softReminded = false,
+    this.meltedDown = false,
+    this.studyMinutesToday = 0,
+    this.audioMissCount = 0,
   });
 
-  /// 今天第一次进入学习的词数。
   final int newLearned;
-
-  /// 今天的新词配额。断档会被削减，所以不一定等于设置里的每日目标。
   final int newTarget;
-
-  /// 到期该复习的词数（含当天重测，不含新词、不含已斩）。
   final int dueReview;
-
-  /// 今天答错的次数。
   final int wrongToday;
-
-  /// 已进入学习流程的总词数。
   final int totalLearned;
-
-  /// 已掌握：箱位到顶（30 天间隔）且未斩。
-  ///
-  /// v0.14.0 起口径统一到 [Mastery]（箱位 ≥5 **或** 连对 ≥3，且未斩）：
-  /// 之前这里只按 `box >= 5`，与文章取词（决策 117）差一个连对口径，
-  /// 同一个 App 里会显示两个「已掌握」。现在 SQL 从 [Mastery.sqlWhere] 来，
-  /// 学习页 / 我的页 / 统计页 / 文章取词四处同一个数。
   final int mastered;
-
-  /// 距上次学习隔了几个自然日。
   final int gapDays;
-
-  /// 今天的新词配额是否被断档削减过。
   final bool reduced;
+  final bool softReminded;
+  final bool meltedDown;
+  final int studyMinutesToday;
+  final int audioMissCount;
 
   static const TodayStats empty = TodayStats(
     newLearned: 0,
-    newTarget: AppDefaults.dailyNewWordTarget,
+    newTarget: AppDefaults.defaultCoreQuota + AppDefaults.defaultFavQuota,
     dueReview: 0,
     wrongToday: 0,
     totalLearned: 0,
@@ -67,10 +59,7 @@ class TodayStats {
   );
 }
 
-/// 某一天的学习量。首页热力图的一格就是一条。
-///
-/// [newWords] 与 [reviews] 都是**去重后的完成词数**（答对才算），
-/// 不是作答次数 —— 当日重测、先错后对都不会把数字抬高。
+/// 某一天的学习量。
 class DayTotal {
   const DayTotal({required this.newWords, required this.reviews});
 
@@ -82,22 +71,13 @@ class DayTotal {
   static const DayTotal empty = DayTotal(newWords: 0, reviews: 0);
 }
 
-/// 学习记录的读写 + 会话装配。
-///
-/// 调度规则本身在 [Leitner] 里（纯函数，可单测），这里只负责
-/// 「读记录 → 算 → 写回 → 出卡片」。所有写入都在一个事务里，
-/// 中途杀进程不会出现「箱位变了但流水没记」的错账。
+/// 学习记录的读写 + 会话装配（v0.15.0：FSRS-6 + 双队列 + 纯听音盲测 + 35 分钟熔断）。
 class StudyDao {
   const StudyDao();
 
-  /// 按天日志的写入策略：只插入、不覆盖。
-  ///
-  /// 换成 replace / update 就等于「今天学过的词后来再答一次会改写那条记录」，
-  /// 而热力图与连续天数都要求旧数据一动不动。抽成常量是为了让门禁脚本
-  /// 和测试能直接断言这个策略，而不是去猜实现。
   static const ConflictAlgorithm dayStatConflict = ConflictAlgorithm.ignore;
+  static final FsrsScheduler _fsrs = FsrsScheduler();
 
-  /// 今天的起止时间戳（本地时区 00:00 到次日 00:00）。
   static ({int from, int to}) todayRange([DateTime? now]) {
     final n = now ?? DateTime.now();
     final from = DateTime(n.year, n.month, n.day);
@@ -107,10 +87,19 @@ class StudyDao {
     );
   }
 
+  /// 学习池 SQL（820 ∪ 自加词 ∪ 雅思核心 Tier 1A）。
+  static const String activePoolSql = '''
+    SELECT word_key FROM my_words
+    UNION
+    SELECT word_key FROM user_added_words
+    UNION
+    SELECT word_key FROM vocab_book_word WHERE book_id = '${AppDatabase.ieltsCoreBookId}' AND tier = '1A'
+  ''';
+
   Future<TodayStats> todayStats() async {
     final db = await AppDatabase.open();
     final range = todayRange();
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowUtcMs = FsrsScheduler.ensureUtc(DateTime.now()).millisecondsSinceEpoch;
 
     final newLearned = Sqflite.firstIntValue(await db.rawQuery(
               'SELECT COUNT(*) FROM study_record '
@@ -122,8 +111,8 @@ class StudyDao {
     final dueReview = Sqflite.firstIntValue(await db.rawQuery(
               'SELECT COUNT(*) FROM study_record '
               'WHERE started = 1 AND killed = 0 AND due_at <= ? '
-              'AND (box > 0 OR retest = 1)',
-              [nowMs],
+              'AND (box > 0 OR retest = 1 OR fsrs_state > 0)',
+              [nowUtcMs],
             )) ??
         0;
 
@@ -144,6 +133,12 @@ class StudyDao {
             )) ??
         0;
 
+    final audioMiss = Sqflite.firstIntValue(await db.rawQuery(
+              'SELECT COUNT(*) FROM study_record WHERE audio_miss = 1 AND killed = 0',
+            )) ??
+        0;
+
+    final secs = await const SettingsDao().dailyStudySeconds();
     final quota = await dailyQuota();
 
     return TodayStats(
@@ -155,13 +150,14 @@ class StudyDao {
       mastered: mastered,
       gapDays: quota.gapDays,
       reduced: quota.reduced,
+      softReminded: quota.softReminded,
+      meltedDown: quota.meltedDown,
+      studyMinutesToday: secs ~/ 60,
+      audioMissCount: audioMiss,
     );
   }
 
-  /// 每个词的当前箱位（v0.7.7，词库列表的色点用）。
-  ///
-  /// 只返回**已经开始学**的词；没学过的词不在表里，调用方按箱 0 处理。
-  /// 星标但没开学的空壳（`started = 0`）也不算 —— 它还没有箱位。
+  /// 每个词的当前展示档位（0–6）。
   Future<Map<String, int>> boxByWord() async {
     final db = await AppDatabase.open();
     final rows = await db.query(
@@ -174,22 +170,17 @@ class StudyDao {
     };
   }
 
-  /// 每个箱位的词数（v0.7.7，首页色带用）。返回 0–[Leitner.topBox] 七档。
-  ///
-  /// v0.8.0 口径：**学习池 = 820 + 自加词**，箱 0 = 池里还没进箱的词
-  /// （没学过 + 答错退回 0 箱），已斩的词不进任何一档。
-  /// 只算已进箱的会让新用户看到一条全空的色带，看不出「池里还有多少没学」。
+  /// 每个档位的词数（0–6 七档）。
   Future<Map<int, int>> boxCounts() async {
     final db = await AppDatabase.open();
-    final total = Sqflite.firstIntValue(await db.rawQuery(
-          'SELECT (SELECT COUNT(*) FROM my_words) + '
-          '(SELECT COUNT(*) FROM user_added_words u WHERE NOT EXISTS '
-          '(SELECT 1 FROM my_words m WHERE m.word_key = u.word_key))',
-        )) ??
+    final total = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM ($activePoolSql)'),
+        ) ??
         0;
     final rows = await db.rawQuery(
-      'SELECT box, COUNT(*) AS c FROM study_record '
-      'WHERE started = 1 AND killed = 0 AND box > 0 GROUP BY box',
+      'SELECT r.box, COUNT(*) AS c FROM ($activePoolSql) p '
+      'JOIN study_record r ON r.word_key = p.word_key '
+      'WHERE r.started = 1 AND r.killed = 0 AND r.box > 0 GROUP BY r.box',
     );
     final boxes = <int, int>{
       for (final r in rows) (r['box'] as int): (r['c'] as int?) ?? 0,
@@ -201,11 +192,6 @@ class StudyDao {
     );
   }
 
-  /// [boxCounts] 的算法本体（纯函数，好单测）。
-  ///
-  /// [total] 是学习池词数（820 + 自加，已斩仍算在池里）；
-  /// [boxes] 是 `started = 1 AND killed = 0 AND box > 0` 的分档计数；
-  /// [killed] 是已斩词数。已斩的词既不进 1–6 箱，也不退回箱 0。
   @visibleForTesting
   static Map<int, int> bandCountsFrom({
     required int total,
@@ -224,7 +210,6 @@ class StudyDao {
     return counts;
   }
 
-  /// 已斩（不再出现）的词数。只算学习池里的词。
   Future<int> killedCount() async {
     final db = await AppDatabase.open();
     return _killedCount(db);
@@ -232,38 +217,34 @@ class StudyDao {
 
   static Future<int> _killedCount(Database db) async {
     final rows = await db.rawQuery('''
-      SELECT COUNT(*) FROM study_record r
-      WHERE r.killed = 1 AND (
-        EXISTS (SELECT 1 FROM my_words m WHERE m.word_key = r.word_key)
-        OR EXISTS (SELECT 1 FROM user_added_words u WHERE u.word_key = r.word_key)
-      )
+      SELECT COUNT(*) FROM ($activePoolSql) p
+      JOIN study_record r ON r.word_key = p.word_key
+      WHERE r.killed = 1
     ''');
     return Sqflite.firstIntValue(rows) ?? 0;
   }
 
-  /// 「已斩」列表（v0.8.0）。词库页的分组读这个。
-  ///
-  /// 释义优先取 820 词的单词本原文，自加词 / 词典词取 `words.translation`。
   Future<List<KilledWord>> killedWords() async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery('''
       SELECT r.word_key,
              COALESCE(m.word, w.word, u.word_key, r.word_key) AS word,
-             COALESCE(NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
-             COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(u.meaning, ''),
+             COALESCE(NULLIF(m.phonetic, ''), NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
+             COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), NULLIF(u.meaning, ''),
                       w.translation, '') AS meaning,
              CASE WHEN m.word_key IS NULL THEN 0 ELSE 1 END AS in_book,
              CASE WHEN u.word_key IS NULL THEN 0 ELSE 1 END AS added,
              r.box
       FROM study_record r
       LEFT JOIN my_words m ON m.word_key = r.word_key
+      LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = r.word_key
       LEFT JOIN user_added_words u ON u.word_key = r.word_key
       LEFT JOIN words w ON w.word = r.word_key
       WHERE r.killed = 1 AND (
-        m.word_key IS NOT NULL OR u.word_key IS NOT NULL
+        m.word_key IS NOT NULL OR u.word_key IS NOT NULL OR v.word_key IS NOT NULL
       )
       ORDER BY r.word_key ASC
-    ''');
+    ''', [AppDatabase.ieltsCoreBookId]);
     return rows
         .map((r) => KilledWord(
               wordKey: r['word_key'] as String,
@@ -277,11 +258,6 @@ class StudyDao {
         .toList();
   }
 
-  /// 斩：移出学习与复习队列，词库保留（v0.8.0）。
-  ///
-  /// 只动 `killed` 标记，箱位 / 到期 / 连对都不改 —— 恢复时回原箱，不从头学。
-  /// 没学过的词（包括纯星标空壳）也补一条空壳再标斩，否则「已斩」列表里
-  /// 没有它的词形数据。
   Future<void> kill(String wordKey) async {
     final db = await AppDatabase.open();
     final key = wordKey.trim().toLowerCase();
@@ -293,7 +269,7 @@ class StudyDao {
       limit: 1,
     );
     if (rows.isEmpty) {
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = FsrsScheduler.ensureUtc(DateTime.now()).millisecondsSinceEpoch;
       await db.insert(
         'study_record',
         {
@@ -317,7 +293,6 @@ class StudyDao {
     );
   }
 
-  /// 恢复：清掉斩标记，回到原来的箱 / 新词队列。
   Future<void> restore(String wordKey) async {
     final db = await AppDatabase.open();
     await db.update(
@@ -328,7 +303,6 @@ class StudyDao {
     );
   }
 
-  /// 这个词现在是不是已斩。会话页从详情页回来时用它判断要不要撤卡。
   Future<bool> isKilled(String wordKey) async {
     final db = await AppDatabase.open();
     final rows = await db.query(
@@ -342,7 +316,6 @@ class StudyDao {
     return ((rows.first['killed'] as int?) ?? 0) == 1;
   }
 
-  /// 当前是学习的第几天。第一条学习记录那天算第 1 天，没有记录返回 0。
   Future<int> studyDayNumber() async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery(
@@ -359,14 +332,12 @@ class StudyDao {
     return days + 1;
   }
 
-  /// 星标词数。
   Future<int> starredCount() async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery('SELECT COUNT(*) FROM study_record WHERE starred = 1');
     return Sqflite.firstIntValue(rows) ?? 0;
   }
 
-  /// 上次答题时间。断档判定用它。
   Future<DateTime?> lastStudyAt() async {
     final db = await AppDatabase.open();
     return _lastStudyAt(db);
@@ -379,16 +350,25 @@ class StudyDao {
     return DateTime.fromMillisecondsSinceEpoch(last);
   }
 
-  /// 今天的配额，**当天第一次算出来就存进 settings**。
-  ///
-  /// 不存的话会出岔子：断档 5 天回来，第一次算出来是 6 个新词；
-  /// 答完第一个词 `lastStudyAt` 就变成今天了，再算一次又变回 30 个。
-  /// 存住之后当天配额稳定，第二天换 key 重算。
+  /// 今天的配额（含双队列合计 + **20 分钟温和提醒** + **35 分钟硬熔断保护**）。
   Future<DailyQuota> dailyQuota({DateTime? now}) async {
     final db = await AppDatabase.open();
     final n = now ?? DateTime.now();
-    final key = 'quota_${n.year}-${_two(n.month)}-${_two(n.day)}';
+    final settings = const SettingsDao();
 
+    // 每次实时检测 20 分钟温和提醒与 35 分钟硬熔断：超额新词配额立刻归零。
+    final secs = await settings.dailyStudySeconds(now: n);
+    final softReminded = isSessionSoftReminded(
+      elapsedSeconds: secs,
+      remindMinutes: AppDefaults.sessionSoftRemindMinutes,
+      meltdownMinutes: AppDefaults.sessionMeltdownMinutes,
+    );
+    final melted = isSessionMeltedDown(
+      elapsedSeconds: secs,
+      limitMinutes: AppDefaults.sessionMeltdownMinutes,
+    );
+
+    final key = 'quota_${n.year}-${_two(n.month)}-${_two(n.day)}';
     final rows = await db.query(
       'settings',
       columns: ['value'],
@@ -396,6 +376,8 @@ class StudyDao {
       whereArgs: [key],
       limit: 1,
     );
+
+    DailyQuota? baseQuota;
     if (rows.isNotEmpty) {
       final parts = (rows.first['value'] as String? ?? '').split(',');
       if (parts.length >= 3) {
@@ -403,7 +385,7 @@ class StudyDao {
         final cap = int.tryParse(parts[1]);
         final gap = int.tryParse(parts[2]);
         if (newWords != null && cap != null && gap != null) {
-          return DailyQuota(
+          baseQuota = DailyQuota(
             newWords: newWords,
             reviewCap: cap,
             gapDays: gap,
@@ -413,41 +395,59 @@ class StudyDao {
       }
     }
 
-    // 基准目标读设置（默认 30，可在设置页调 10–50）。断档削减在
-    // `Leitner.quota` 里按这个基准算，所以改目标后配额真的跟着变。
-    final base = await const SettingsDao().dailyTarget();
-    final quota = Leitner.quota(
-      lastStudyAt: await _lastStudyAt(db),
-      now: n,
-      base: base,
-    );
-    await db.delete(
-      'settings',
-      where: "key LIKE 'quota_%' AND key <> ?",
-      whereArgs: [key],
-    );
-    await db.insert(
-      'settings',
-      {
-        'key': key,
-        'value': '${quota.newWords},${quota.reviewCap},'
-            '${quota.gapDays},${quota.reduced ? 1 : 0}',
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-    return quota;
+    if (baseQuota == null) {
+      final dual = await settings.dualQuota();
+      final base = (dual.core + dual.fav)
+          .clamp(AppDefaults.minDailyNewWords, AppDefaults.maxDailyNewWords);
+      baseQuota = Leitner.quota(
+        lastStudyAt: await _lastStudyAt(db),
+        now: n,
+        base: base,
+      );
+      await db.delete(
+        'settings',
+        where: "key LIKE 'quota_%' AND key <> ?",
+        whereArgs: [key],
+      );
+      await db.insert(
+        'settings',
+        {
+          'key': key,
+          'value': '${baseQuota.newWords},${baseQuota.reviewCap},'
+              '${baseQuota.gapDays},${baseQuota.reduced ? 1 : 0}',
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+
+    if (melted) {
+      return DailyQuota(
+        newWords: 0,
+        reviewCap: baseQuota.reviewCap,
+        gapDays: baseQuota.gapDays,
+        reduced: true,
+        softReminded: false,
+        meltedDown: true,
+      );
+    }
+    if (softReminded) {
+      return DailyQuota(
+        newWords: baseQuota.newWords,
+        reviewCap: baseQuota.reviewCap,
+        gapDays: baseQuota.gapDays,
+        reduced: baseQuota.reduced,
+        softReminded: true,
+        meltedDown: false,
+      );
+    }
+    return baseQuota;
   }
 
   static String _two(int v) => v < 10 ? '0$v' : '$v';
 
-  /// 本地日期键 `yyyy-MM-dd`。按天日志与热力图共用这一个格式。
   static String dayKey(DateTime d) =>
       '${d.year}-${_two(d.month)}-${_two(d.day)}';
 
-  /// 按天聚合的完成量，只返回有记录的天。
-  ///
-  /// [from] / [to] 按自然日闭区间比较（内部转成 `yyyy-MM-dd` 字符串，
-  /// 字典序即时间序，SQLite 直接比字符串）。
   Future<Map<String, DayTotal>> dailyTotals({
     required DateTime from,
     required DateTime to,
@@ -470,11 +470,6 @@ class StudyDao {
     return out;
   }
 
-  /// 连续有学习记录的天数。
-  ///
-  /// 今天还没学时从昨天往回数（今天只是还没开始，不算断），
-  /// 往前遇到第一个空天就停。没有 `daily_stat` 记录时返回 0 ——
-  /// v0.7.4 之前的学习不回填，所以升级第一天这里是 0，这是刻意的。
   Future<int> studyStreak({DateTime? now}) async {
     final db = await AppDatabase.open();
     final rows = await db.rawQuery('SELECT DISTINCT day FROM daily_stat');
@@ -484,9 +479,6 @@ class StudyDao {
     );
   }
 
-  /// [studyStreak] 的算法本体（纯函数，好单测）。
-  ///
-  /// [days] 是有记录的日期键集合。今天没记录就从昨天往回数。
   @visibleForTesting
   static int streakFrom(Set<String> days, DateTime now) {
     if (days.isEmpty) return 0;
@@ -496,7 +488,6 @@ class StudyDao {
       cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
     }
     var streak = 0;
-    // 用 DateTime(y, m, d-1) 递减，不用 Duration(days: 1)：后者跨夏令时会偏一小时。
     while (days.contains(dayKey(cursor))) {
       streak++;
       cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
@@ -504,20 +495,22 @@ class StudyDao {
     return streak;
   }
 
-  /// 装配一次学习会话。
-  ///
-  /// 顺序：到期复习（含今日重测）→ 新词，按「复习为主、新词穿插」交错。
-  /// 断档 ≥ 3 天时复习优先、新词减半，见 [Leitner.quota]。
+  /// 装配一次学习会话（双队列：雅思核心 Tier 1A 默认 18 + 收藏本 默认 7）。
   Future<StudySession> buildSession({
     bool onlyReview = false,
     DateTime? now,
   }) async {
     final db = await AppDatabase.open();
+    await IeltsTierBank.ensureLoaded();
     final n = now ?? DateTime.now();
-    final nowMs = n.millisecondsSinceEpoch;
+    final nowUtc = FsrsScheduler.ensureUtc(n);
+    final nowUtcMs = nowUtc.millisecondsSinceEpoch;
     final range = todayRange(n);
 
+    final settings = const SettingsDao();
     final quota = await dailyQuota(now: n);
+    final dual = await settings.dualQuota();
+    final include1B = await settings.includeTier1B();
 
     final learnedToday = Sqflite.firstIntValue(await db.rawQuery(
               'SELECT COUNT(*) FROM study_record '
@@ -526,67 +519,129 @@ class StudyDao {
             )) ??
         0;
 
+    // 复习队列：覆盖全池（my_words / user_added_words / vocab_book_word）
     final reviewRows = await db.rawQuery(
       '''
       SELECT r.word_key, r.box, r.retest, r.correct_count, r.wrong_count,
-             m.word, m.phonetic, m.meaning_pdf, m.meaning_ecdict
+             r.due_at, r.last_seen_at, r.fsrs_json, r.audio_miss,
+             COALESCE(m.word, w.word, r.word_key) AS word,
+             COALESCE(NULLIF(m.phonetic, ''), NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
+             COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), NULLIF(u.meaning, ''), '') AS meaning_pdf,
+             COALESCE(NULLIF(m.meaning_ecdict, ''), NULLIF(v.meaning, ''), NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
+             COALESCE(v.tier, '') AS tier,
+             COALESCE(v.batch, '') AS batch,
+             COALESCE(v.family_words, '') AS family_words,
+             COALESCE(v.confusable, '') AS confusable,
+             CASE WHEN v.word_key IS NOT NULL THEN '雅思核心'
+                  WHEN u.word_key IS NOT NULL THEN '收藏本'
+                  ELSE '词表' END AS book_label
       FROM study_record r
-      JOIN my_words m ON m.word_key = r.word_key
+      LEFT JOIN my_words m ON m.word_key = r.word_key
+      LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = r.word_key
+      LEFT JOIN user_added_words u ON u.word_key = r.word_key
+      LEFT JOIN words w ON w.word = r.word_key
       WHERE r.started = 1 AND r.killed = 0 AND r.due_at <= ?
-        AND (r.box > 0 OR r.retest = 1)
+        AND (r.box > 0 OR r.retest = 1 OR r.fsrs_state > 0)
+        AND (m.word_key IS NOT NULL OR u.word_key IS NOT NULL OR v.word_key IS NOT NULL)
       ORDER BY r.due_at ASC
       LIMIT ?
       ''',
-      [nowMs, quota.reviewCap],
+      [AppDatabase.ieltsCoreBookId, nowUtcMs, quota.reviewCap],
     );
 
     final remainingNew = onlyReview
         ? 0
         : math.max(0, quota.newWords - learnedToday);
 
-    var newRows = <Map<String, Object?>>[];
+    var coreRows = <Map<String, Object?>>[];
+    var favRows = <Map<String, Object?>>[];
     if (remainingNew > 0) {
-      // 新词队列 = 820 里没学过的 + 自加词里没学过的（v0.8.0，决策 107）。
-      // 820 永远排在自加词前面；自加词之间按添加时间正序，先加的先学。
-      // 已斩的词不进队列 —— 包括「加了星标还没学」的空壳。
-      newRows = await db.rawQuery(
+      final tierClause = include1B ? "v.tier IN ('1A', '1B')" : "v.tier = '1A'";
+      coreRows = await db.rawQuery(
         '''
-        SELECT * FROM (
+        SELECT v.word_key AS word_key,
+               COALESCE(m.word, w.word, v.word_key) AS word,
+               COALESCE(NULLIF(v.phonetic, ''), NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
+               COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), '') AS meaning_pdf,
+               COALESCE(NULLIF(v.meaning, ''), NULLIF(m.meaning_ecdict, ''), w.translation, '') AS meaning_ecdict,
+               v.tier AS tier,
+               v.batch AS batch,
+               v.family_words AS family_words,
+               v.confusable AS confusable,
+               '雅思核心' AS book_label,
+               0 AS audio_miss
+        FROM vocab_book_word v
+        LEFT JOIN my_words m ON m.word_key = v.word_key
+        LEFT JOIN words w ON w.word = v.word_key
+        LEFT JOIN study_record r ON r.word_key = v.word_key
+        WHERE v.book_id = ? AND $tierClause
+          AND (r.word_key IS NULL OR r.started = 0)
+          AND COALESCE(r.killed, 0) = 0
+        ORDER BY CASE WHEN v.tier = '1A' THEN 0 ELSE 1 END,
+                 v.tier_order ASC, v.word_key ASC
+        LIMIT ?
+        ''',
+        [AppDatabase.ieltsCoreBookId, remainingNew + 10],
+      );
+
+      // 若分层表尚未灌入（例如精简测试库），回落 820 词表。
+      if (coreRows.isEmpty) {
+        coreRows = await db.rawQuery(
+          '''
           SELECT m.word_key AS word_key, m.word AS word,
                  m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
                  m.meaning_ecdict AS meaning_ecdict,
-                 0 AS grp, m.no AS ord
+                 '' AS tier, '' AS batch, '' AS family_words, '' AS confusable,
+                 '词表' AS book_label, 0 AS audio_miss
           FROM my_words m
           LEFT JOIN study_record r ON r.word_key = m.word_key
           WHERE (r.word_key IS NULL OR r.started = 0)
             AND COALESCE(r.killed, 0) = 0
-          UNION ALL
-          SELECT u.word_key AS word_key,
-                 COALESCE(w.word, u.word_key) AS word,
-                 COALESCE(w.phonetic, '') AS phonetic,
-                 '' AS meaning_pdf,
-                 COALESCE(NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
-                 1 AS grp, u.added_at AS ord
-          FROM user_added_words u
-          LEFT JOIN words w ON w.word = u.word_key
-          LEFT JOIN study_record r ON r.word_key = u.word_key
-          WHERE (r.word_key IS NULL OR r.started = 0)
-            AND COALESCE(r.killed, 0) = 0
-            AND NOT EXISTS (
-              SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key
-            )
-        )
-        ORDER BY grp ASC, ord ASC
+          ORDER BY m.no ASC
+          LIMIT ?
+          ''',
+          [remainingNew + 10],
+        );
+      }
+
+      // 收藏本队列：优先出 Tier 1A 词条，兼容自加/导入短语不丢失
+      favRows = await db.rawQuery(
+        '''
+        SELECT u.word_key AS word_key,
+               COALESCE(w.word, u.word_key) AS word,
+               COALESCE(NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
+               '' AS meaning_pdf,
+               COALESCE(NULLIF(u.meaning, ''), NULLIF(v.meaning, ''), w.translation, '') AS meaning_ecdict,
+               COALESCE(v.tier, '') AS tier,
+               COALESCE(v.batch, '') AS batch,
+               COALESCE(v.family_words, '') AS family_words,
+               COALESCE(v.confusable, '') AS confusable,
+               '收藏本' AS book_label,
+               COALESCE(r.audio_miss, 0) AS audio_miss
+        FROM user_added_words u
+        LEFT JOIN words w ON w.word = u.word_key
+        LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = u.word_key
+        LEFT JOIN study_record r ON r.word_key = u.word_key
+        WHERE (r.word_key IS NULL OR r.started = 0)
+          AND COALESCE(r.killed, 0) = 0
+        ORDER BY CASE WHEN v.tier = '1A' THEN 0 ELSE 1 END, u.added_at ASC
         LIMIT ?
         ''',
-        [remainingNew],
+        [AppDatabase.ieltsCoreBookId, remainingNew + 10],
       );
     }
 
-    // 干扰项要算形近词，先把词典读进内存（进程内只读一次）。
+    final mixedNew = mixDualQueues<Map<String, Object?>>(
+      core: coreRows,
+      favorites: favRows,
+      coreQuota: dual.core,
+      favQuota: dual.fav,
+      keyOf: (r) => r['word_key'] as String,
+      totalLimit: remainingNew,
+    );
+
     final lex = await WordLexicon.load(db);
     final rng = math.Random();
-
     final retestCount =
         reviewRows.where((r) => ((r['retest'] as int?) ?? 0) == 1).length;
 
@@ -598,10 +653,11 @@ class StudyDao {
         isRetest: ((r['retest'] as int?) ?? 0) == 1,
         lex: lex,
         rng: rng,
+        nowUtc: nowUtc,
       );
     }).toList();
 
-    final news = newRows.map((r) {
+    final news = mixedNew.map((r) {
       return _card(
         row: r,
         box: 0,
@@ -609,16 +665,18 @@ class StudyDao {
         isRetest: false,
         lex: lex,
         rng: rng,
+        nowUtc: nowUtc,
       );
     }).toList();
 
+    final coreCount = news.where((c) => c.bookLabel != '收藏本').length;
+    final favCount = news.where((c) => c.bookLabel == '收藏本').length;
+
     final cards = <StudyCard>[];
     if (quota.reviewsFirst) {
-      // 断档回来：先把账还完，再上新词。
       cards.addAll(reviews);
       cards.addAll(news);
     } else {
-      // 正常情况：每 4 张复习插 1 张新词，避免连着背 100 张旧词。
       var ri = 0;
       var ni = 0;
       while (ri < reviews.length || ni < news.length) {
@@ -636,21 +694,126 @@ class StudyDao {
       reviewCount: reviews.length,
       retestCount: retestCount,
       learnedToday: learnedToday,
+      coreCount: coreCount,
+      favCount: favCount,
     );
   }
 
-  /// 作答并落库。
-  ///
-  /// 一个事务里同时写 `study_record`（箱位/到期/连对）和 `study_log`（流水）。
+  /// 纯听音盲测队列：优先「听觉漏词」→ 今日待复习 → 已学词 → Tier 1A。
+  Future<List<StudyCard>> loadBlindQueue({
+    int limit = 25,
+    DateTime? now,
+  }) async {
+    final db = await AppDatabase.open();
+    await IeltsTierBank.ensureLoaded();
+    final nowUtc = FsrsScheduler.ensureUtc(now ?? DateTime.now());
+    final lex = await WordLexicon.load(db);
+    final rng = math.Random();
+
+    final rows = await db.rawQuery(
+      '''
+      SELECT v.word_key AS word_key,
+             COALESCE(m.word, w.word, v.word_key) AS word,
+             COALESCE(NULLIF(v.phonetic, ''), NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
+             COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), '') AS meaning_pdf,
+             COALESCE(NULLIF(v.meaning, ''), NULLIF(m.meaning_ecdict, ''), w.translation, '') AS meaning_ecdict,
+             COALESCE(r.box, 0) AS box,
+             COALESCE(r.started, 0) AS started,
+             COALESCE(r.retest, 0) AS retest,
+             COALESCE(r.due_at, 0) AS due_at,
+             COALESCE(r.last_seen_at, 0) AS last_seen_at,
+             r.fsrs_json AS fsrs_json,
+             COALESCE(r.audio_miss, 0) AS audio_miss,
+             v.tier AS tier,
+             v.batch AS batch,
+             v.family_words AS family_words,
+             v.confusable AS confusable,
+             '雅思核心' AS book_label
+      FROM vocab_book_word v
+      LEFT JOIN my_words m ON m.word_key = v.word_key
+      LEFT JOIN words w ON w.word = v.word_key
+      LEFT JOIN study_record r ON r.word_key = v.word_key
+      WHERE v.book_id = ? AND v.tier = '1A' AND COALESCE(r.killed, 0) = 0
+      ORDER BY COALESCE(r.audio_miss, 0) DESC,
+               COALESCE(r.started, 0) DESC,
+               COALESCE(r.due_at, 0) ASC,
+               v.tier_order ASC
+      LIMIT ?
+      ''',
+      [AppDatabase.ieltsCoreBookId, limit],
+    );
+
+    return rows
+        .map(
+          (r) => _card(
+            row: r,
+            box: (r['box'] as int?) ?? 0,
+            isNew: ((r['started'] as int?) ?? 0) == 0,
+            isRetest: ((r['retest'] as int?) ?? 0) == 1,
+            lex: lex,
+            rng: rng,
+            nowUtc: nowUtc,
+          ),
+        )
+        .toList();
+  }
+
+  /// 纯听音盲测作答：未听出自动标入「听觉漏词」并按 Again 调度。
+  Future<AnswerResult> recordBlindResult({
+    required StudyCard card,
+    required bool heard,
+    DateTime? now,
+  }) async {
+    final res = await answerWithRating(
+      card: card,
+      rating: heard ? RecallRating.good : RecallRating.again,
+      questionType: 'blind',
+      now: now,
+    );
+    final db = await AppDatabase.open();
+    if (!heard) {
+      await db.rawUpdate(
+        'UPDATE study_record SET audio_miss = 1, audio_miss_count = audio_miss_count + 1 '
+        'WHERE word_key = ?',
+        [card.wordKey],
+      );
+    } else {
+      await db.update(
+        'study_record',
+        {'audio_miss': 0},
+        where: 'word_key = ?',
+        whereArgs: [card.wordKey],
+      );
+    }
+    return res;
+  }
+
+  /// 兼容旧四选一接口：映射为 FSRS Good / Again。
   Future<AnswerResult> answer({
     required StudyCard card,
     required bool correct,
     DateTime? now,
+  }) =>
+      answerWithRating(
+        card: card,
+        rating: correct ? RecallRating.good : RecallRating.again,
+        questionType: 'choice',
+        now: now,
+      );
+
+  /// FSRS-6 评分落库（强 UTC + 逾期阻尼 + 保留 `legacy_box` 只读快照）。
+  Future<AnswerResult> answerWithRating({
+    required StudyCard card,
+    required RecallRating rating,
+    String questionType = 'recall',
+    DateTime? now,
   }) async {
     final db = await AppDatabase.open();
     final n = now ?? DateTime.now();
-    final nowMs = n.millisecondsSinceEpoch;
+    final nowUtc = FsrsScheduler.ensureUtc(n);
+    final nowMs = nowUtc.millisecondsSinceEpoch;
     final range = todayRange(n);
+    final correct = rating != RecallRating.again;
 
     return db.transaction((txn) async {
       final rows = await txn.query(
@@ -661,52 +824,66 @@ class StudyDao {
       );
       final row = rows.isEmpty ? null : rows.first;
       final started = row != null && ((row['started'] as int?) ?? 0) == 1;
+      final prevBox = (row?['box'] as int?) ?? 0;
+      final prevStreak = (row?['streak'] as int?) ?? 0;
+      final prevPeak = (row?['peak_box'] as int?) ?? 0;
+      final prevCc = (row?['correct_count'] as int?) ?? 0;
+      final prevWc = (row?['wrong_count'] as int?) ?? 0;
+      final prevReps = (row?['fsrs_reps'] as int?) ?? (prevCc + prevWc);
+      final prevLapses = (row?['fsrs_lapses'] as int?) ?? prevWc;
+      final legacyBox = (row?['legacy_box'] as int?) ?? (started ? prevBox : 0);
 
-      final state = row == null
-          ? const LeitnerState()
-          : LeitnerState(
-              box: (row['box'] as int?) ?? 0,
-              streak: (row['streak'] as int?) ?? 0,
-              peakBox: (row['peak_box'] as int?) ?? 0,
-              correctCount: (row['correct_count'] as int?) ?? 0,
-              wrongCount: (row['wrong_count'] as int?) ?? 0,
-              retest: ((row['retest'] as int?) ?? 0) == 1,
-            );
+      fsrs.Card currentCard;
+      final decoded = FsrsScheduler.decodeCard(row?['fsrs_json'] as String?);
+      if (decoded != null) {
+        currentCard = decoded;
+      } else if (started && prevBox > 0) {
+        currentCard = FsrsScheduler.migrateFromLeitnerBox(
+          wordKey: card.wordKey,
+          box: prevBox,
+          dueAtMs: row['due_at'] as int?,
+          lastSeenAtMs: row['last_seen_at'] as int?,
+          now: nowUtc,
+        );
+      } else {
+        currentCard = FsrsScheduler.newCard(card.wordKey, now: nowUtc);
+      }
 
-      final outcome = Leitner.apply(
-        state,
-        correct: correct,
-        isFirstAnswer: !started,
-      );
-
-      // 到期时间：今天还要再考一次就立刻可出，否则按箱位间隔顺延。
-      final dueAt = outcome.dueInDays == 0
-          ? nowMs
-          : nowMs + Duration(days: outcome.dueInDays).inMilliseconds;
+      final outcome = _fsrs.review(currentCard, rating, now: nowUtc);
+      final nextBox = outcome.mappedBox;
+      final nextStreak = correct ? prevStreak + 1 : 0;
+      final nextPeak = nextBox > prevPeak ? nextBox : prevPeak;
+      final dueAtMs = outcome.card.due.toUtc().millisecondsSinceEpoch;
 
       final values = <String, Object?>{
         'word_key': card.wordKey,
-        'box': outcome.box,
-        'due_at': dueAt,
-        'streak': outcome.streak,
-        'correct_count': outcome.correctCount,
-        'wrong_count': outcome.wrongCount,
+        'box': nextBox,
+        'due_at': dueAtMs,
+        'streak': nextStreak,
+        'correct_count': prevCc + (correct ? 1 : 0),
+        'wrong_count': prevWc + (correct ? 0 : 1),
         'last_seen_at': nowMs,
         'retest': outcome.retest ? 1 : 0,
-        'peak_box': outcome.peakBox,
+        'peak_box': nextPeak,
         'started': 1,
+        'fsrs_json': FsrsScheduler.encodeCard(outcome.card),
+        'fsrs_state': outcome.card.state.value,
+        'fsrs_stability': outcome.card.stability ?? 0.0,
+        'fsrs_difficulty': outcome.card.difficulty ?? 0.0,
+        'fsrs_reps': prevReps + 1,
+        'fsrs_lapses': prevLapses + (correct ? 0 : 1),
+        'legacy_box': legacyBox,
       };
 
       if (row == null) {
-        values['first_seen_at'] = nowMs;
+        values['first_seen_at'] = n.millisecondsSinceEpoch;
         values['starred'] = 0;
         values['killed'] = 0;
+        values['audio_miss'] = 0;
+        values['audio_miss_count'] = 0;
         await txn.insert('study_record', values);
       } else {
-        // 首次真正学习时，把星标留下的 first_seen_at = 0 改成今天。
-        if (!started) values['first_seen_at'] = nowMs;
-        // 用 update 不能用 replace：replace 会先删行再加行，
-        // 没写进 values 的 starred / killed 会被重置成默认值。
+        if (!started) values['first_seen_at'] = n.millisecondsSinceEpoch;
         await txn.update(
           'study_record',
           values,
@@ -717,19 +894,14 @@ class StudyDao {
 
       await txn.insert('study_log', {
         'word_key': card.wordKey,
-        'at': nowMs,
+        'at': n.millisecondsSinceEpoch,
         'correct': correct ? 1 : 0,
-        'question_type': 'choice',
+        'question_type': questionType,
+        'rating': rating.value,
       });
 
-      // 按天完成日志（v0.7.4）。规则三条：
-      // 1. 答对才算「完成一个词」——答错落库只动 Leitner，不进热力图。
-      // 2. 主键 (day, word_key) 去重：当天重测、先错后对都只算一次。
-      // 3. 新词 / 复习按「这个词第一次被学是哪天」判：首次学习（row 为空
-      //    或还没 started）以及 first_seen_at 落在今天，都记作新词。
-      // 用 insert + ignore，绝不 update：已记下的天不许被后来的作答改写。
       if (correct) {
-        final firstSeen = (row?['first_seen_at'] as int?) ?? nowMs;
+        final firstSeen = (row?['first_seen_at'] as int?) ?? n.millisecondsSinceEpoch;
         final isNewToday =
             !started || (firstSeen >= range.from && firstSeen < range.to);
         await txn.insert(
@@ -738,27 +910,25 @@ class StudyDao {
             'day': dayKey(n),
             'word_key': card.wordKey,
             'kind': isNewToday ? 0 : 1,
-            'at': nowMs,
+            'at': n.millisecondsSinceEpoch,
           },
           conflictAlgorithm: dayStatConflict,
         );
       }
 
       return AnswerResult(
-        box: outcome.box,
-        dueInDays: outcome.dueInDays,
+        box: nextBox,
+        dueInDays: outcome.interval.inDays,
         retest: outcome.retest,
-        promoted: outcome.promoted,
-        demoted: outcome.demoted,
+        promoted: nextBox > prevBox,
+        demoted: nextBox < prevBox,
+        intervalLabel: FsrsScheduler.formatInterval(outcome.interval),
+        damped: outcome.damped,
+        overdueDays: outcome.overdueDays,
       );
     });
   }
 
-  /// 装配一张卡：单词 + 四个中文选项。
-  ///
-  /// 干扰项优先取形近词（编辑距离 ≤3，和 v0.4.0 详情页同一套算法），不够再
-  /// 用同批 820 词、同首字母的词补。选项每次现洗，所以同一个词的当日重测
-  /// 卡位置会变，靠记「刚才点第二个」蒙不到。
   StudyCard _card({
     required Map<String, Object?> row,
     required int box,
@@ -766,6 +936,7 @@ class StudyDao {
     required bool isRetest,
     required WordLexicon lex,
     required math.Random rng,
+    required DateTime nowUtc,
   }) {
     final key = row['word_key'] as String;
     final word = (row['word'] as String?) ?? key;
@@ -785,6 +956,26 @@ class StudyDao {
       rng: rng,
     );
 
+    final rawFam = ((row['family_words'] as String?) ?? '').trim();
+    final fam = rawFam.isEmpty
+        ? (IeltsTierBank.forWord(key)?.familyWords ?? const <String>[])
+        : rawFam.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    final conf = ((row['confusable'] as String?) ?? '').trim();
+    final effectiveConf =
+        conf.isNotEmpty ? conf : (IeltsTierBank.forWord(key)?.confusable ?? '');
+    final tier = ((row['tier'] as String?) ?? '').trim();
+    final bookLabel = ((row['book_label'] as String?) ?? '').trim();
+    final decodedFsrs = FsrsScheduler.decodeCard(row['fsrs_json'] as String?) ??
+        (box > 0
+            ? FsrsScheduler.migrateFromLeitnerBox(
+                wordKey: key,
+                box: box,
+                dueAtMs: row['due_at'] as int?,
+                lastSeenAtMs: row['last_seen_at'] as int?,
+                now: nowUtc,
+              )
+            : FsrsScheduler.newCard(key, now: nowUtc));
+
     return StudyCard(
       wordKey: key,
       word: word,
@@ -796,52 +987,80 @@ class StudyDao {
       isRetest: isRetest,
       options: choice?.options ?? const [],
       answerIndex: choice?.answerIndex ?? -1,
+      bookLabel: bookLabel,
+      tier: tier,
+      familyWords: fam,
+      confusable: effectiveConf,
+      fsrsCard: decodedFsrs,
+      audioMiss: ((row['audio_miss'] as int?) ?? 0) == 1,
     );
   }
 
-  /// 重出一张卡，当日重测用。
-  ///
-  /// 会话页不自己复制旧卡的选项 —— 复制出来的选项位置和上一张一模一样，
-  /// 记位置就能蒙对。这里回库重读、重算干扰项、重洗顺序。
-  ///
-  /// v0.8.0：自加词也进调度，所以不能只查 `my_words`。820 里没有的词
-  /// 从 `words` 取词形与 `translation` 当释义（与装配新词时同一口径）。
   Future<StudyCard?> rebuildCard(String wordKey) async {
     final db = await AppDatabase.open();
+    final nowUtc = FsrsScheduler.ensureUtc(DateTime.now());
     final rows = await db.rawQuery(
       '''
       SELECT * FROM (
         SELECT m.word_key AS word_key, m.word AS word,
-               m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
-               m.meaning_ecdict AS meaning_ecdict,
-               COALESCE(r.box, 0) AS box
+               COALESCE(NULLIF(m.phonetic, ''), v.phonetic, '') AS phonetic,
+               m.meaning_pdf AS meaning_pdf,
+               COALESCE(NULLIF(m.meaning_ecdict, ''), v.meaning, '') AS meaning_ecdict,
+               COALESCE(r.box, 0) AS box,
+               r.due_at AS due_at,
+               r.last_seen_at AS last_seen_at,
+               r.fsrs_json AS fsrs_json,
+               COALESCE(r.audio_miss, 0) AS audio_miss,
+               COALESCE(v.tier, '') AS tier,
+               COALESCE(v.batch, '') AS batch,
+               COALESCE(v.family_words, '') AS family_words,
+               COALESCE(v.confusable, '') AS confusable,
+               CASE WHEN v.word_key IS NOT NULL THEN '雅思核心' ELSE '词表' END AS book_label
         FROM my_words m
+        LEFT JOIN vocab_book_word v ON v.book_id = ?2 AND v.word_key = m.word_key
         LEFT JOIN study_record r ON r.word_key = m.word_key
         WHERE m.word_key = ?1
+        UNION ALL
+        SELECT v.word_key AS word_key, v.word_key AS word,
+               COALESCE(NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
+               '' AS meaning_pdf,
+               COALESCE(NULLIF(v.meaning, ''), w.translation, '') AS meaning_ecdict,
+               COALESCE(r.box, 0) AS box,
+               r.due_at AS due_at,
+               r.last_seen_at AS last_seen_at,
+               r.fsrs_json AS fsrs_json,
+               COALESCE(r.audio_miss, 0) AS audio_miss,
+               v.tier AS tier,
+               v.batch AS batch,
+               v.family_words AS family_words,
+               v.confusable AS confusable,
+               '雅思核心' AS book_label
+        FROM vocab_book_word v
+        LEFT JOIN words w ON w.word = v.word_key
+        LEFT JOIN study_record r ON r.word_key = v.word_key
+        WHERE v.book_id = ?2 AND v.word_key = ?1
+          AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = v.word_key)
         UNION ALL
         SELECT COALESCE(w.word, u.word_key) AS word_key,
                COALESCE(w.word, u.word_key) AS word,
                COALESCE(w.phonetic, '') AS phonetic, '' AS meaning_pdf,
                COALESCE(NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
-               COALESCE(r.box, 0) AS box
+               COALESCE(r.box, 0) AS box,
+               r.due_at AS due_at,
+               r.last_seen_at AS last_seen_at,
+               r.fsrs_json AS fsrs_json,
+               COALESCE(r.audio_miss, 0) AS audio_miss,
+               '' AS tier, '' AS batch, '' AS family_words, '' AS confusable,
+               '收藏本' AS book_label
         FROM user_added_words u
         LEFT JOIN words w ON w.word = u.word_key
         LEFT JOIN study_record r ON r.word_key = u.word_key
         WHERE u.word_key = ?1
           AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key)
-        UNION ALL
-        SELECT w.word AS word_key, w.word AS word,
-               w.phonetic AS phonetic, '' AS meaning_pdf,
-               COALESCE(w.translation, '') AS meaning_ecdict,
-               COALESCE(r.box, 0) AS box
-        FROM words w
-        LEFT JOIN study_record r ON r.word_key = w.word
-        WHERE w.word = ?1
-          AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = w.word)
       )
       LIMIT 1
       ''',
-      [wordKey],
+      [wordKey, AppDatabase.ieltsCoreBookId],
     );
     if (rows.isEmpty) return null;
     final row = rows.first;
@@ -853,7 +1072,7 @@ class StudyDao {
       isRetest: true,
       lex: lex,
       rng: math.Random(),
+      nowUtc: nowUtc,
     );
   }
 }
-

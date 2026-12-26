@@ -15,13 +15,14 @@ import '../../data/tts/speech.dart';
 
 /// 纸面卡：正文区块的容器（v0.7.0）。比纸亮一点 + 0.5px 描边，
 /// 不投影 —— 投影留给浮在纸上的玻璃控件。
-const BoxDecoration _paperCard = BoxDecoration(
-  color: AppColors.surface,
-  borderRadius: BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
-  border: Border.fromBorderSide(
-    BorderSide(color: AppColors.divider, width: 0.5),
-  ),
-);
+BoxDecoration _paperCard(BuildContext context) {
+  final p = AppColors.of(context);
+  return BoxDecoration(
+    color: p.surface,
+    borderRadius: const BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
+    border: Border.fromBorderSide(BorderSide(color: p.divider, width: 0.5)),
+  );
+}
 
 /// 词条详情整页。
 ///
@@ -255,7 +256,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
                     ? Icons.visibility_off_outlined
                     : Icons.visibility_outlined,
                 size: 20,
-                color: _masked ? AppColors.textPrimary : AppColors.textSecondary,
+                color: _masked ? AppColors.of(context).textPrimary : AppColors.of(context).textSecondary,
               ),
             ),
         ],
@@ -272,8 +273,8 @@ class _WordDetailPageState extends State<WordDetailPage> {
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: AppColors.of(context).divider, width: 0.5)),
         ),
         child: SizedBox(
           width: double.infinity,
@@ -304,7 +305,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           style: Theme.of(context)
               .textTheme
               .bodyMedium
-              ?.copyWith(color: AppColors.textSecondary),
+              ?.copyWith(color: AppColors.of(context).textSecondary),
         ),
       );
     }
@@ -376,7 +377,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
-                      ?.copyWith(color: AppColors.textSecondary, height: 1.6),
+                      ?.copyWith(color: AppColors.of(context).textSecondary, height: 1.6),
                 ),
               ],
             ),
@@ -426,7 +427,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           Text(
             d.tag.toUpperCase(),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.textTertiary,
+                  color: AppColors.of(context).textTertiary,
                   letterSpacing: 1.4,
                 ),
           ),
@@ -471,7 +472,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
                 padding: const EdgeInsets.all(11),
                 child: Icon(
                   d.starred ? Icons.star_rounded : Icons.star_outline_rounded,
-                  color: d.starred ? AppColors.starred : AppColors.textSecondary,
+                  color: d.starred ? AppColors.of(context).starred : AppColors.of(context).textSecondary,
                   size: 26,
                 ),
               ),
@@ -484,7 +485,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
             if (d.phonetic.isNotEmpty) ...[
               Text(
                 '/${d.phonetic}/',
-                style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                style: text.bodyMedium?.copyWith(color: AppColors.of(context).textSecondary),
               ),
               const SizedBox(width: 12),
             ],
@@ -530,7 +531,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
-      decoration: _paperCard,
+      decoration: _paperCard(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -539,7 +540,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
             // T2 区块标题：700 / 墨 62%（v0.7.9）。
             style: text.labelSmall?.copyWith(
               fontWeight: FontWeight.w700,
-              color: AppColors.textTertiary,
+              color: AppColors.of(context).textTertiary,
               letterSpacing: 1.2,
             ),
           ),
@@ -553,7 +554,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
                 body,
                 style: text.bodyMedium?.copyWith(
                   height: 1.75,
-                  color: dim ? AppColors.textTertiary : null,
+                  color: dim ? AppColors.of(context).textTertiary : null,
                 ),
               ),
             ),
@@ -561,7 +562,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
             const SizedBox(height: 10),
             Text(
               note,
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
             ),
           ],
         ],
@@ -617,7 +618,7 @@ class _Section extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
-      decoration: _paperCard,
+      decoration: _paperCard(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -626,7 +627,7 @@ class _Section extends StatelessWidget {
             // T2 区块标题：700 / 墨 62%（v0.7.9）。
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: AppColors.textTertiary,
+                  color: AppColors.of(context).textTertiary,
                   letterSpacing: 1.2,
                 ),
           ),
@@ -651,10 +652,10 @@ class _Chip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: highlight ? const Color(0x1F0B0C10) : AppColors.surfaceMuted,
+        color: highlight ? AppColors.of(context).surfaceMuted : AppColors.of(context).surfaceMuted,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: highlight ? AppColors.divider : Colors.transparent,
+          color: highlight ? AppColors.of(context).divider : Colors.transparent,
           width: 0.5,
         ),
       ),
@@ -665,14 +666,14 @@ class _Chip extends StatelessWidget {
             label,
             style: text.bodyMedium?.copyWith(
               fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+              color: AppColors.of(context).textPrimary,
             ),
           ),
           if (sub != null) ...[
             const SizedBox(height: 2),
             Text(
               sub!,
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
             ),
           ],
         ],
@@ -691,14 +692,14 @@ class _Tag extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: AppColors.surfaceMuted,
+        color: AppColors.of(context).surfaceMuted,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         text,
         // T4 次要：400 / 墨 62%（v0.7.9）。
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: AppColors.textTertiary,
+              color: AppColors.of(context).textTertiary,
               fontSize: 10,
             ),
       ),
@@ -720,15 +721,15 @@ class _SpeakButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         children: [
-          const Icon(Icons.volume_up_rounded,
-              size: 15, color: LiquidGlass.ink),
+          Icon(Icons.volume_up_rounded,
+              size: 15, color: AppColors.of(context).textPrimary),
           const SizedBox(width: 5),
           Text(
             '发音',
             // T2 按钮文字：700（v0.7.9）。
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: LiquidGlass.ink,
+                  color: AppColors.of(context).textPrimary,
                 ),
           ),
         ],
@@ -751,22 +752,22 @@ class _MaskedPlaceholder extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(vertical: 16),
         decoration: BoxDecoration(
-          color: AppColors.surfaceMuted,
+          color: AppColors.of(context).surfaceMuted,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.divider, width: 0.5),
+          border: Border.all(color: AppColors.of(context).divider, width: 0.5),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.visibility_off_outlined,
-                size: 14, color: AppColors.textTertiary),
+            Icon(Icons.visibility_off_outlined,
+                size: 14, color: AppColors.of(context).textTertiary),
             const SizedBox(width: 6),
             Text(
               '点一下显示中文',
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: AppColors.textTertiary),
+                  ?.copyWith(color: AppColors.of(context).textTertiary),
             ),
           ],
         ),
@@ -818,14 +819,14 @@ class _LinkRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     '/$phonetic/',
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                   ),
                 ],
                 const Spacer(),
                 if (trailing != null)
                   Text(
                     trailing!,
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                   ),
               ],
             ),
@@ -836,7 +837,7 @@ class _LinkRow extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 child: Text(
                   '点一下显示中文',
-                  style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
+                  style: text.bodySmall?.copyWith(color: AppColors.of(context).textTertiary),
                 ),
               )
             else ...[
@@ -847,7 +848,7 @@ class _LinkRow extends StatelessWidget {
                 Text(
                   note!,
                   style: text.labelSmall?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: AppColors.of(context).textSecondary,
                     height: 1.5,
                   ),
                 ),
@@ -876,7 +877,7 @@ class _WideButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final color = enabled ? LiquidGlass.ink : LiquidGlass.textDisabled;
+    final color = enabled ? AppColors.of(context).textPrimary : AppColors.of(context).textDisabled;
 
     return SizedBox(
       width: double.infinity,

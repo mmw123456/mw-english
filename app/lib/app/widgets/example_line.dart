@@ -1,17 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/models/word_example.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
-import '../../data/models/word_example.dart';
 
 /// 一条例句：英文原句（目标词加粗）+ 中文译文。
-///
-/// 详情页与查词结果卡共用这一个控件，只是 [dense] 不同：
-/// - 详情页：完整两行 + 段落间距
-/// - 查词卡：只显示第一条、行距收紧
-///
-/// 加粗不在这里判断「哪个词是目标词」—— 数据里 `hl` 已经用 `**` 标好，
-/// 控件只负责切分。这样同一个词条在任何地方加粗的位置都一致。
 class ExampleLine extends StatelessWidget {
   const ExampleLine({
     required this.example,
@@ -22,23 +15,20 @@ class ExampleLine extends StatelessWidget {
   });
 
   final WordExample example;
-
-  /// 查词卡用：字号与间距收一档。
   final bool dense;
-
-  /// 中文被遮盖时只显示提示，点一下才出译文。
   final bool masked;
   final VoidCallback? onReveal;
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     final enStyle = (dense ? text.bodySmall : text.bodyMedium)?.copyWith(
-      color: AppColors.textPrimary,
+      color: p.textPrimary,
       height: dense ? 1.5 : 1.65,
     );
     final zhStyle = (dense ? text.labelSmall : text.bodySmall)?.copyWith(
-      color: AppColors.textSecondary,
+      color: p.textSecondary,
       height: dense ? 1.45 : 1.55,
     );
 
@@ -65,7 +55,7 @@ class ExampleLine extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             child: Text(
               '点一下显示中文',
-              style: zhStyle?.copyWith(color: AppColors.textTertiary),
+              style: zhStyle?.copyWith(color: p.textTertiary),
             ),
           )
         else
@@ -75,11 +65,7 @@ class ExampleLine extends StatelessWidget {
   }
 }
 
-/// 详情页的「例句」区块（v0.12.0）。
-///
-/// 有例句就列出来（1–3 条）+ 底部一句署名；没有就一行「暂无例句」。
-/// 抽成独立控件是为了能在 `flutter test` 里直接喂数据渲染 —— 详情页本身
-/// 要开 SQLite，测试环境开不了。
+/// 详情页的「例句」区块。
 class ExampleSection extends StatelessWidget {
   const ExampleSection({
     required this.examples,
@@ -89,23 +75,22 @@ class ExampleSection extends StatelessWidget {
   });
 
   final List<WordExample> examples;
-
-  /// 第 i 条的中文是否被遮盖（跟随详情页的全局「遮盖中文」开关）。
   final bool Function(int index)? maskedOf;
   final void Function(int index)? onReveal;
 
   @override
   Widget build(BuildContext context) {
+    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Container(
       key: const ValueKey('detail-examples'),
       width: double.infinity,
       padding: const EdgeInsets.all(18),
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: const BorderRadius.all(Radius.circular(AppTheme.cardRadius)),
         border: Border.fromBorderSide(
-          BorderSide(color: AppColors.divider, width: 0.5),
+          BorderSide(color: p.divider, width: 0.5),
         ),
       ),
       child: Column(
@@ -115,7 +100,7 @@ class ExampleSection extends StatelessWidget {
             '例句',
             style: text.labelSmall?.copyWith(
               fontWeight: FontWeight.w700,
-              color: AppColors.textTertiary,
+              color: p.textTertiary,
               letterSpacing: 1.2,
             ),
           ),
@@ -124,7 +109,7 @@ class ExampleSection extends StatelessWidget {
             Text(
               '暂无例句',
               key: const ValueKey('detail-no-example'),
-              style: text.bodySmall?.copyWith(color: AppColors.textTertiary),
+              style: text.bodySmall?.copyWith(color: p.textTertiary),
             )
           else ...[
             for (var i = 0; i < examples.length; i++) ...[
@@ -140,7 +125,7 @@ class ExampleSection extends StatelessWidget {
             Text(
               kExampleAttribution,
               key: const ValueKey('detail-example-source'),
-              style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+              style: text.labelSmall?.copyWith(color: p.textTertiary),
             ),
           ],
         ],

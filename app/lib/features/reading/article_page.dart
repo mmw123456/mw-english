@@ -65,7 +65,7 @@ class _ArticlePageState extends State<ArticlePage> {
   TextSpan _buildSpan() {
     final style = (Theme.of(context).textTheme.bodyLarge ??
             const TextStyle(fontSize: 16))
-        .copyWith(color: AppColors.textPrimary, height: 1.95, fontSize: 16.5);
+        .copyWith(color: AppColors.of(context).textPrimary, height: 1.95, fontSize: 16.5);
     final bold = style.copyWith(fontWeight: FontWeight.w700);
 
     final body = widget.article.body;
@@ -132,7 +132,7 @@ class _ArticlePageState extends State<ArticlePage> {
       }
       await showModalBottomSheet<void>(
         context: context,
-        backgroundColor: AppColors.surface,
+        backgroundColor: AppColors.of(context).surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
         ),
@@ -167,12 +167,12 @@ class _ArticlePageState extends State<ArticlePage> {
                   Text(
                     '${a.targetWords.length} 个目标词 · ${a.wordCount} 词 · '
                     '生词率 ${a.rarePercent}%',
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     '双击正文里的词可以查意思与音标',
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                   ),
                   const SizedBox(height: 18),
                   LayoutBuilder(
@@ -192,12 +192,12 @@ class _ArticlePageState extends State<ArticlePage> {
                     },
                   ),
                   const SizedBox(height: 28),
-                  const Divider(height: 1, color: AppColors.divider),
+                  Divider(height: 1, color: AppColors.of(context).divider),
                   const SizedBox(height: 18),
                   Text(
                     '本篇单词',
                     style: text.labelSmall?.copyWith(
-                      color: AppColors.textSecondary,
+                      color: AppColors.of(context).textSecondary,
                       letterSpacing: 0.6,
                     ),
                   ),
@@ -212,7 +212,7 @@ class _ArticlePageState extends State<ArticlePage> {
                   Text(
                     '文章由 DeepSeek 按你的词库生成，只存在本机。',
                     textAlign: TextAlign.center,
-                    style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -251,7 +251,7 @@ class _TargetWordRow extends StatelessWidget {
                 child: RichText(
                   text: TextSpan(
                     style: text.bodyMedium?.copyWith(
-                      color: AppColors.textPrimary,
+                      color: AppColors.of(context).textPrimary,
                       height: 1.5,
                     ),
                     children: [
@@ -262,11 +262,11 @@ class _TargetWordRow extends StatelessWidget {
                       if (word.pos.isNotEmpty)
                         TextSpan(
                           text: '  ${word.pos}',
-                          style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                          style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                         ),
                       TextSpan(
                         text: word.meaning.isEmpty ? '' : '  ${word.meaning}',
-                        style: text.bodySmall?.copyWith(color: AppColors.textSecondary),
+                        style: text.bodySmall?.copyWith(color: AppColors.of(context).textSecondary),
                       ),
                     ],
                   ),
@@ -278,7 +278,7 @@ class _TargetWordRow extends StatelessWidget {
                 iconSize: 16,
                 visualDensity: VisualDensity.compact,
                 tooltip: '发音',
-                icon: const Icon(Icons.volume_up_outlined, color: AppColors.textTertiary),
+                icon: Icon(Icons.volume_up_outlined, color: AppColors.of(context).textTertiary),
               ),
             ],
           ),
@@ -349,9 +349,9 @@ class _ReaderBar extends StatelessWidget {
             top: 4,
             bottom: 4 + MediaQuery.paddingOf(context).bottom * 0.2,
           ),
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            border: Border(top: BorderSide(color: AppColors.divider, width: 0.5)),
+          decoration: BoxDecoration(
+            color: AppColors.of(context).surface,
+            border: Border(top: BorderSide(color: AppColors.of(context).divider, width: 0.5)),
           ),
           child: Row(
             children: [
@@ -361,15 +361,15 @@ class _ReaderBar extends StatelessWidget {
                 tooltip: tooltip,
                 iconSize: 22,
                 icon: Icon(icon, color: onPressed == null
-                    ? AppColors.textTertiary
-                    : AppColors.textPrimary),
+                    ? AppColors.of(context).textTertiary
+                    : AppColors.of(context).textPrimary),
               ),
               IconButton(
                 key: const ValueKey('reader-stop'),
                 onPressed: () => unawaited(reader.stop()),
                 tooltip: '停止',
                 iconSize: 18,
-                icon: const Icon(Icons.stop, color: AppColors.textSecondary),
+                icon: Icon(Icons.stop, color: AppColors.of(context).textSecondary),
               ),
               const SizedBox(width: 4),
               Expanded(
@@ -377,7 +377,7 @@ class _ReaderBar extends StatelessWidget {
                   progress,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.labelSmall?.copyWith(color: AppColors.textTertiary),
+                  style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
                 ),
               ),
             ],
@@ -449,7 +449,7 @@ class _WordSheetState extends State<_WordSheet> {
               width: 34,
               height: 4,
               decoration: BoxDecoration(
-                color: AppColors.divider,
+                color: AppColors.of(context).divider,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),

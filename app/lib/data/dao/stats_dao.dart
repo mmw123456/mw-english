@@ -83,9 +83,8 @@ class SqlStatsStore implements StatsStore {
     );
   }
 
-  /// 学习池 = 820 单词本 ∪ 自加词。`UNION` 会自动去重（自加词可能与 820 同词）。
-  static const String _poolSql =
-      'SELECT word_key FROM my_words UNION SELECT word_key FROM user_added_words';
+  /// 学习池 = 820 单词本 ∪ 自加词 ∪ 雅思核心 Tier 1A（与首页色带同一口径）。
+  static const String _poolSql = StudyDao.activePoolSql;
 
   Future<int> _poolCount(Database db) async {
     final rows = await db.rawQuery('SELECT COUNT(*) FROM ($_poolSql)');

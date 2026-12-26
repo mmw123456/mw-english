@@ -207,7 +207,7 @@ void main() {
         find.ancestor(of: label, matching: find.byType(GlassSurface)),
       );
       expect(surface.tintColor, AppColors.ringOrange);
-      expect(surface.tintAlpha, closeTo(0.10, 1e-9));
+      expect(surface.tintAlpha, closeTo(0.12, 1e-9));
       expect(surface.minHeight, 56);
 
       final size = tester.getSize(

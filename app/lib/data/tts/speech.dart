@@ -10,6 +10,18 @@ class Speech {
 
   static const MethodChannel _channel = MethodChannel('com.mwenglish.app/tts');
 
+  /// 设置整组发音口音（如 `en-US` / `en-GB`），供纯听盲测分块口音使用。
+  static Future<bool> setAccent(String localeTag) async {
+    final tag = localeTag.trim();
+    if (tag.isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setAccent', tag);
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 单词发音。立即返回，不等说完。
   static Future<bool> speak(String text) async {
     final t = text.trim();
@@ -31,6 +43,26 @@ class Speech {
     if (t.isEmpty) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('speakSegment', t);
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 查询底层 TTS 状态（诊断用）。
+  static Future<Map<String, Object?>?> status() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, Object?>('ttsStatus');
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 跳转系统文字转语音设置页（安装或切换英文语音包）。
+  static Future<bool> openSettings() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openTtsSettings');
       return ok ?? false;
     } catch (_) {
       return false;

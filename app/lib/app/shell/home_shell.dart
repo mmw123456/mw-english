@@ -8,6 +8,7 @@ import '../../features/profile/profile_page.dart';
 import '../../features/reading/reading_page.dart';
 import '../../features/study/study_page.dart';
 import '../../features/words/words_page.dart';
+import '../theme/app_colors.dart';
 import '../theme/liquid_glass.dart';
 import 'spring_page_physics.dart';
 
@@ -250,8 +251,9 @@ class _BottomBarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 图标和文字都用墨系：选中 = 纯墨 + 更深的 tint，未选中 = 墨 70%。
-    final color = selected ? LiquidGlass.ink : LiquidGlass.textSecondary;
+    final p = AppColors.of(context);
+    // 选中 = 主文字色 + 更深 tint，未选中 = 次文字色（适配日间 A / 夜间 D）。
+    final color = selected ? p.textPrimary : p.textSecondary;
 
     return Semantics(
       selected: selected,
@@ -268,7 +270,7 @@ class _BottomBarItem extends StatelessWidget {
           duration: _kTabTransition,
           decoration: BoxDecoration(
             color: selected
-                ? Colors.white.withValues(alpha: LiquidGlass.tintSelected)
+                ? p.glassBase.withValues(alpha: p.glassSelectedAlpha)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
           ),

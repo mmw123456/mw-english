@@ -109,7 +109,7 @@ void main() {
       ),
     );
     expect(primary.tintColor, AppColors.ringOrange);
-    expect(primary.tintAlpha, closeTo(0.10, 1e-9));
+    expect(primary.tintAlpha, closeTo(0.12, 1e-9));
 
     // 次入口文案随 dueReview 变（测试环境读不到库 → 「没有待复习」）。
     // v0.7.8：它从玻璃胶囊降成文字按钮，所以祖先里不许再有 GlassSurface。

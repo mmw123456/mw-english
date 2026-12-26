@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mw_english/app/theme/app_theme.dart';
 import 'package:mw_english/data/models/study_card.dart';
 import 'package:mw_english/data/study/leitner.dart';
+import 'package:mw_english/data/study/study_mode.dart';
 import 'package:mw_english/features/study/study_session_page.dart';
 
 /// v0.7.2 换卡首帧。
@@ -53,7 +54,10 @@ Future<void> _boot(WidgetTester tester, int n) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: AppTheme.light,
-      home: StudySessionPage(debugSessionBuilder: () => _session(n)),
+      home: StudySessionPage(
+        initialMode: StudyMode.choice,
+        debugSessionBuilder: () => _session(n),
+      ),
     ),
   );
   await tester.pump();
