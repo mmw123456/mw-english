@@ -84,6 +84,7 @@ class _SpellingPageState extends State<SpellingPage> {
   @override
   void dispose() {
     _advance?.cancel();
+    unawaited(Speech.stop());
     _input.dispose();
     _focus.dispose();
     super.dispose();

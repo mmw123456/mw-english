@@ -46,7 +46,7 @@ class _PressScaleState extends State<PressScale>
   }
 
   void _down(PointerDownEvent _) {
-    if (!widget.enabled) return;
+    if (!widget.enabled || MediaQuery.disableAnimationsOf(context)) return;
     _controller.animateTo(
       1,
       duration: PressScale.duration,
@@ -56,6 +56,10 @@ class _PressScaleState extends State<PressScale>
 
   void _release() {
     if (_controller.value == 0) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 0;
+      return;
+    }
     _controller.animateWith(
       SpringSimulation(LiquidGlass.spring, _controller.value, 0, 0),
     );

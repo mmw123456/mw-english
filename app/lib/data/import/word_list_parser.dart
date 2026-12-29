@@ -103,6 +103,7 @@ ParseOutcome parseWordLines(Iterable<String> lines) {
   var skipped = 0;
 
   ParsedWord? last; // 允许续行往上一条的释义追加
+  var lastIndex = -1;
 
   for (final raw in lines) {
     final line = _normalize(raw);
@@ -134,7 +135,12 @@ ParseOutcome parseWordLines(Iterable<String> lines) {
           rawLine: prev.rawLine,
           meaningFromFile: true,
         );
-        words[words.length - 1] = replaced;
+        if (lastIndex >= 0 && lastIndex < words.length) {
+          words[lastIndex] = replaced;
+        } else {
+          words[words.length - 1] = replaced;
+          lastIndex = words.length - 1;
+        }
         last = replaced;
       } else if (_cjk.hasMatch(body)) {
         unparsed.add(line);
@@ -162,7 +168,12 @@ ParseOutcome parseWordLines(Iterable<String> lines) {
           rawLine: prev.rawLine,
           meaningFromFile: true,
         );
-        words[words.length - 1] = replaced;
+        if (lastIndex >= 0 && lastIndex < words.length) {
+          words[lastIndex] = replaced;
+        } else {
+          words[words.length - 1] = replaced;
+          lastIndex = words.length - 1;
+        }
         last = replaced;
       } else {
         unparsed.add(line);
@@ -183,6 +194,7 @@ ParseOutcome parseWordLines(Iterable<String> lines) {
         );
         words[idx] = fixed;
         last = fixed;
+        lastIndex = idx;
       }
       continue;
     }
@@ -195,6 +207,7 @@ ParseOutcome parseWordLines(Iterable<String> lines) {
     );
     words.add(entry);
     last = entry;
+    lastIndex = words.length - 1;
   }
 
   return ParseOutcome(
@@ -258,13 +271,16 @@ _Split _splitWordAndMeaning(String body) {
   return _Split(body, '');
 }
 
-/// 词性 token 必须长得像 `v.` / `adj.` / `n` 这种短标记，不能是单词。
+/// 词性 token 必须长得像 `v.` / `adj.` / `n` 这种短标记，不能把常见英文词当词性吞掉。
 bool _isPosToken(String token) {
   final t = token.toLowerCase().replaceAll(RegExp(r'[.．]$'), '');
   if (!_posTokens.contains(t)) return false;
-  // 带点的（`v.`）直接认；不带点的要求 token 本身就是短小写（`n`），
-  // 避免把正常单词当成词性（比如句子里的 `art`）。
-  return token.endsWith('.') || token.endsWith('．') || t.length <= 3;
+  final dotted = token.endsWith('.') || token.endsWith('．');
+  if (dotted) return true;
+  if (const {'art', 'num', 'int', 'pl', 'phr', 'aux'}.contains(t)) {
+    return false;
+  }
+  return t.length <= 3;
 }
 
 /// 去掉紧贴中文尾巴上的词性缩写：`transmit v.` → `transmit`。

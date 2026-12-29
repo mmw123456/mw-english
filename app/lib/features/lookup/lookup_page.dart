@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../app/widgets/search_capsule.dart';
 import '../../data/lookup/lookup_service.dart';
 import '../../data/tts/speech.dart';
@@ -35,6 +36,7 @@ class _LookupPageState extends State<LookupPage> {
       TextEditingController(text: widget.initialQuery ?? '');
 
   Timer? _debounce;
+  int _seq = 0;
   LookupView? _view;
   LookupResult? _result;
   bool _loading = false;
@@ -45,7 +47,8 @@ class _LookupPageState extends State<LookupPage> {
   void initState() {
     super.initState();
     final initial = LookupService.normalize(widget.initialQuery ?? '');
-    if (initial.isNotEmpty) unawaited(_run(initial));
+    // 带词进来（例如文章双击）才直接展开结果卡。
+    if (initial.isNotEmpty) unawaited(_run(initial, autoResolveExact: true));
   }
 
   @override
@@ -57,6 +60,7 @@ class _LookupPageState extends State<LookupPage> {
 
   void _onChanged(String raw) {
     _debounce?.cancel();
+    _seq++;
     final q = LookupService.normalize(raw);
     if (q.isEmpty) {
       setState(() {
@@ -71,30 +75,47 @@ class _LookupPageState extends State<LookupPage> {
       _result = null;
       _justAdded = false;
     });
-    // 260ms 与词库页同一个去抖时长，打字时不至于每敲一个字母查一次库。
-    _debounce = Timer(const Duration(milliseconds: 260), () => _run(q));
+    // 打字阶段仅展示高相关候选列表（绝不输 `lab` 直接盖掉 `label` 候选）。
+    _debounce = Timer(
+      const Duration(milliseconds: 260),
+      () => _run(q, autoResolveExact: false),
+    );
   }
 
-  Future<void> _run(String q) async {
+  void _onSubmitted(String raw) {
+    _debounce?.cancel();
+    final q = LookupService.normalize(raw);
+    if (q.isEmpty) return;
+    unawaited(_run(q, autoResolveExact: true));
+  }
+
+  Future<void> _run(String q, {required bool autoResolveExact}) async {
+    final seq = ++_seq;
     setState(() => _loading = true);
     LookupView view;
     try {
-      view = await _service.lookup(q);
+      if (autoResolveExact) {
+        view = await _service.lookup(q);
+      } else {
+        final hits = await _service.search(q);
+        view = LookupView(query: q, hits: hits);
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _seq) return;
       setState(() => _loading = false);
       _snack('词库打不开，稍后再试。');
       return;
     }
-    if (!mounted) return;
+    if (!mounted || seq != _seq) return;
     setState(() {
       _view = view;
-      _result = view.result;
+      _result = autoResolveExact ? view.result : null;
       _loading = false;
     });
   }
 
   Future<void> _pick(LookupHit hit) async {
+    final seq = ++_seq;
     setState(() => _loading = true);
     LookupResult? result;
     try {
@@ -102,7 +123,7 @@ class _LookupPageState extends State<LookupPage> {
     } catch (_) {
       result = null;
     }
-    if (!mounted) return;
+    if (!mounted || seq != _seq) return;
     setState(() {
       _result = result;
       _loading = false;
@@ -141,7 +162,7 @@ class _LookupPageState extends State<LookupPage> {
     final r = _result;
     if (r == null) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      SmoothPageRoute<void>(
         builder: (_) => WordDetailPage(wordKey: r.wordKey, displayWord: r.word),
       ),
     );
@@ -175,6 +196,7 @@ class _LookupPageState extends State<LookupPage> {
               key: const ValueKey('lookup-search'),
               controller: _ctrl,
               onChanged: _onChanged,
+              onSubmitted: _onSubmitted,
               // 带词进来时别弹键盘：结果已经在眼前了。
               autofocus: (widget.initialQuery ?? '').isEmpty,
               onClear: () {
@@ -307,10 +329,14 @@ class _CandidateRow extends StatelessWidget {
                 ),
                 if (hit.phonetic.isNotEmpty) ...[
                   const SizedBox(width: 8),
-                  Text(
-                    '/${hit.phonetic}/',
-                    style: text.labelSmall?.copyWith(
-                      color: p.textTertiary,
+                  Flexible(
+                    child: Text(
+                      '/${hit.phonetic}/',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall?.copyWith(
+                        color: p.textTertiary,
+                      ),
                     ),
                   ),
                 ],

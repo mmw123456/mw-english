@@ -99,18 +99,17 @@ class IeltsTierBank {
         _ => batch,
       };
 
-  /// 从 assets 懒加载（失败静默返回空表，不阻断页面）。
+  /// 从 assets 懒加载（失败静默返回空表，且不锁死 `_loaded` 以便下次重试）。
   static Future<void> ensureLoaded() async {
     if (_loaded) return;
     try {
       final raw = await rootBundle.loadString(assetPath);
       _parse(raw);
+      _loaded = true;
     } catch (_) {
       _items = const [];
       _byKey = const {};
       _attached = const {};
-    } finally {
-      _loaded = true;
     }
   }
 

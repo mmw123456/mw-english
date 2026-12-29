@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart' show Database, Sqflite;
 
 import '../db/app_database.dart';
 import '../study/mastery.dart';
+import 'settings_dao.dart';
 import 'study_dao.dart';
 import '../stats/stats_snapshot.dart';
 
@@ -53,9 +54,11 @@ class SqlStatsStore implements StatsStore {
         )) ??
         0;
 
-    final pool = await _poolCount(db);
-    final boxes = await _boxCounts(db);
-    final killed = await _killedCount(db);
+    final include1B = await const SettingsDao().includeTier1B();
+    final poolSql = StudyDao.activePoolSqlFor(include1B: include1B);
+    final pool = await _poolCount(db, poolSql);
+    final boxes = await _boxCounts(db, poolSql);
+    final killed = await _killedCount(db, poolSql);
 
     final spellToday = await _spellSum(db, todayKey, todayKey);
     final spellAll = await _spellSum(db, null, null);
@@ -83,20 +86,13 @@ class SqlStatsStore implements StatsStore {
     );
   }
 
-  /// 学习池 = 820 单词本 ∪ 自加词 ∪ 雅思核心 Tier 1A（与首页色带同一口径）。
-  static const String _poolSql = StudyDao.activePoolSql;
-
-  Future<int> _poolCount(Database db) async {
-    final rows = await db.rawQuery('SELECT COUNT(*) FROM ($_poolSql)');
+  Future<int> _poolCount(Database db, String poolSql) async {
+    final rows = await db.rawQuery('SELECT COUNT(*) FROM ($poolSql)');
     return Sqflite.firstIntValue(rows) ?? 0;
   }
 
   /// 箱 0–6 各多少词（**未斩**）。
-  ///
-  /// 一段 SQL 出七个数：以学习池为底 `LEFT JOIN study_record`，没记录 / 没开学
-  /// 的词落在箱 0，已斩的不进任何一段。所以七段之和天然等于「池里未斩的词数」，
-  /// 不用再拿总数减一遍 —— 减出来的是另一个口径，对不上时看不出是谁错。
-  Future<List<int>> _boxCounts(Database db) async {
+  Future<List<int>> _boxCounts(Database db, String poolSql) async {
     final rows = await db.rawQuery('''
       SELECT CASE
                WHEN r.word_key IS NULL OR r.started = 0 THEN 0
@@ -105,7 +101,7 @@ class SqlStatsStore implements StatsStore {
                ELSE r.box
              END AS bx,
              COUNT(*) AS c
-      FROM ($_poolSql) p
+      FROM ($poolSql) p
       LEFT JOIN study_record r ON r.word_key = p.word_key
       WHERE COALESCE(r.killed, 0) = 0
       GROUP BY bx
@@ -120,9 +116,9 @@ class SqlStatsStore implements StatsStore {
   }
 
   /// 已斩词数（只算学习池里的词，与 [StudyDao.killedCount] 同口径）。
-  Future<int> _killedCount(Database db) async {
+  Future<int> _killedCount(Database db, String poolSql) async {
     final rows = await db.rawQuery('''
-      SELECT COUNT(*) FROM ($_poolSql) p
+      SELECT COUNT(*) FROM ($poolSql) p
       JOIN study_record r ON r.word_key = p.word_key
       WHERE r.killed = 1
     ''');

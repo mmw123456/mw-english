@@ -10,6 +10,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 发音走系统自带 TTS，不引第三方插件。
@@ -29,15 +30,15 @@ import java.util.Locale
  */
 class MainActivity : FlutterActivity() {
     private var tts: TextToSpeech? = null
-    private var ready = false
-    private var ttsStatusDetail = "initializing"
+    @Volatile private var ready = false
+    @Volatile private var ttsStatusDetail = "initializing"
     private var seq = 0
 
-    /** utteranceId → 还在等的 result。stop / onDone / onError 三处都会结算它。 */
-    private val pending = HashMap<String, MethodChannel.Result>()
+    /** utteranceId → 还在等的 result。stop / onDone / onError 三处都会结算它（跨线程安全）。 */
+    private val pending = ConcurrentHashMap<String, MethodChannel.Result>()
 
-    private var pendingSaveResult: MethodChannel.Result? = null
-    private var pendingSaveBytes: ByteArray? = null
+    @Volatile private var pendingSaveResult: MethodChannel.Result? = null
+    @Volatile private var pendingSaveBytes: ByteArray? = null
 
     companion object {
         private const val REQ_CREATE_DOCUMENT = 7301
@@ -119,13 +120,24 @@ class MainActivity : FlutterActivity() {
                         if (engine == null || tag.isEmpty()) {
                             result.success(false)
                         } else {
-                            val locale = if (tag.equals("en-GB", ignoreCase = true)) Locale.UK else Locale.US
+                            val isGb = tag.equals("en-GB", ignoreCase = true)
+                            val locale = if (isGb) Locale.UK else Locale.US
                             val r = engine.setLanguage(locale)
                             Log.i(TAG, "setAccent tag=$tag result=$r")
-                            val ok = r >= TextToSpeech.LANG_AVAILABLE
-                            if (ok && !ready) {
-                                ready = true
-                                installListener()
+                            // 英音需严格命中国家变体，避免泛型 LANG_AVAILABLE 误报已装英音包。
+                            val ok = if (isGb) {
+                                r >= TextToSpeech.LANG_COUNTRY_AVAILABLE
+                            } else {
+                                r >= TextToSpeech.LANG_AVAILABLE
+                            }
+                            if (ok) {
+                                ttsStatusDetail = "ok:${locale.toLanguageTag()}"
+                                if (!ready) {
+                                    ready = true
+                                    installListener()
+                                }
+                            } else if (isGb) {
+                                ttsStatusDetail = "missing_gb:$r"
                             }
                             result.success(ok)
                         }
@@ -230,16 +242,23 @@ class MainActivity : FlutterActivity() {
                 return
             }
             val uri = data.data!!
-            try {
-                contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                    out.write(bytes)
-                    out.flush()
-                } ?: throw IllegalStateException("openOutputStream returned null")
-                cb.success(true)
-            } catch (e: Throwable) {
-                Log.e(TAG, "saveDocument failed: ${e.message}", e)
-                cb.error("WRITE_FAILED", e.message, null)
-            }
+            Thread {
+                try {
+                    val stream = try {
+                        contentResolver.openOutputStream(uri, "wt")
+                    } catch (_: Throwable) {
+                        contentResolver.openOutputStream(uri, "w")
+                    } ?: throw IllegalStateException("openOutputStream returned null")
+                    stream.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                    runOnUiThread { cb.success(true) }
+                } catch (e: Throwable) {
+                    Log.e(TAG, "saveDocument failed: ${e.message}", e)
+                    runOnUiThread { cb.error("WRITE_FAILED", e.message, null) }
+                }
+            }.start()
             return
         }
         @Suppress("DEPRECATION")
@@ -284,6 +303,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        val cb = pendingSaveResult
+        pendingSaveResult = null
+        pendingSaveBytes = null
+        if (cb != null) {
+            try {
+                cb.success(false)
+            } catch (_: Throwable) {}
+        }
         flushPending(false)
         tts?.stop()
         tts?.shutdown()

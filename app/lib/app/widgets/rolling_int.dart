@@ -72,8 +72,8 @@ class _RollingIntState extends State<RollingInt>
 
     _from = _controller.value;
     _to = widget.value.toDouble();
-    // 差不到半个数就别滚了，直接落位，免得 12→12 也走一遍弹簧。
-    if ((_to - _from).abs() < 0.5) {
+    // 差不到半个数或系统关闭动画就直接落位。
+    if ((_to - _from).abs() < 0.5 || MediaQuery.disableAnimationsOf(context)) {
       _controller.value = _to;
       return;
     }

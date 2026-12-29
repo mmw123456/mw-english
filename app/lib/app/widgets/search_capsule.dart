@@ -9,6 +9,7 @@ class SearchCapsule extends StatelessWidget {
     required this.controller,
     required this.onChanged,
     required this.onClear,
+    this.onSubmitted,
     this.hint = '查词，中英均可',
     this.autofocus = false,
     super.key,
@@ -17,6 +18,7 @@ class SearchCapsule extends StatelessWidget {
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+  final ValueChanged<String>? onSubmitted;
   final String hint;
   final bool autofocus;
 
@@ -37,6 +39,10 @@ class SearchCapsule extends StatelessWidget {
             child: TextField(
               controller: controller,
               onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              textInputAction: onSubmitted != null
+                  ? TextInputAction.search
+                  : TextInputAction.done,
               autofocus: autofocus,
               cursorColor: p.textPrimary,
               style: text.bodyMedium?.copyWith(color: p.textPrimary),

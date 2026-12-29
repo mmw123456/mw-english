@@ -206,6 +206,12 @@ class _ImportPageState extends State<ImportPage> {
         _stage = _Stage.idle;
         _error = e.message;
       });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _stage = _Stage.idle;
+        _error = '文本解析失败：$e';
+      });
     }
   }
 
@@ -301,15 +307,19 @@ class _ImportPageState extends State<ImportPage> {
           if (_stage == _Stage.preview && _items.isNotEmpty)
             TextButton(
               key: const ValueKey('toggle-all'),
-              onPressed: () {
-                setState(() {
-                  if (_selected.length == _items.length) {
-                    _selected = <int>{};
-                  } else {
-                    _selected = <int>{for (var i = 0; i < _items.length; i++) i};
-                  }
-                });
-              },
+              onPressed: _committing
+                  ? null
+                  : () {
+                      setState(() {
+                        if (_selected.length == _items.length) {
+                          _selected = <int>{};
+                        } else {
+                          _selected = <int>{
+                            for (var i = 0; i < _items.length; i++) i,
+                          };
+                        }
+                      });
+                    },
               child: Text(_selected.length == _items.length ? '全不选' : '全选'),
             ),
         ],
@@ -419,17 +429,19 @@ class _ImportPageState extends State<ImportPage> {
               Checkbox(
                 value: checked,
                 visualDensity: VisualDensity.compact,
-                onChanged: (v) => setState(() {
-                  if (v == true) {
-                    _selected.add(idx);
-                  } else {
-                    _selected.remove(idx);
-                  }
-                }),
+                onChanged: _committing
+                    ? null
+                    : (v) => setState(() {
+                          if (v == true) {
+                            _selected.add(idx);
+                          } else {
+                            _selected.remove(idx);
+                          }
+                        }),
               ),
               Expanded(
                 child: InkWell(
-                  onTap: () => _edit(idx),
+                  onTap: _committing ? null : () => _edit(idx),
                   borderRadius: BorderRadius.circular(10),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
@@ -455,22 +467,24 @@ class _ImportPageState extends State<ImportPage> {
               ),
               IconButton(
                 tooltip: '改这一条',
-                onPressed: () => _edit(idx),
+                onPressed: _committing ? null : () => _edit(idx),
                 icon: Icon(Icons.edit_outlined, size: 18),
                 color: AppColors.of(context).textTertiary,
               ),
               IconButton(
                 tooltip: '不要这个',
-                onPressed: () => setState(() {
-                  _items.removeAt(idx);
-                  // 勾选集合按下标存，删掉中间一条要整体往前挪一位。
-                  // 被删那条对应下标在新集合里已经不存在（映射里直接跳过），
-                  // 这里不要再 remove 一次 —— 会多删掉后面的一条。
-                  _selected = <int>{
-                    for (final s in _selected)
-                      if (s < idx) s else if (s > idx) s - 1,
-                  };
-                }),
+                onPressed: _committing
+                    ? null
+                    : () => setState(() {
+                          _items.removeAt(idx);
+                          // 勾选集合按下标存，删掉中间一条要整体往前挪一位。
+                          // 被删那条对应下标在新集合里已经不存在（映射里直接跳过），
+                          // 这里不要再 remove 一次 —— 会多删掉后面的一条。
+                          _selected = <int>{
+                            for (final s in _selected)
+                              if (s < idx) s else if (s > idx) s - 1,
+                          };
+                        }),
                 icon: Icon(Icons.close_rounded, size: 18),
                 color: AppColors.of(context).textTertiary,
               ),

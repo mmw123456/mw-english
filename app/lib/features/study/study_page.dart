@@ -6,6 +6,7 @@ import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../app/widgets/press_scale.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/spelling_dao.dart';
@@ -30,7 +31,7 @@ class StudyPage extends StatefulWidget {
 }
 
 class _StudyPageState extends State<StudyPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   static const _studyDao = StudyDao();
   static const _wordDao = WordDao();
   static const _bookDao = VocabBookDao();
@@ -51,6 +52,8 @@ class _StudyPageState extends State<StudyPage>
   int _spellCount = 0;
   StudyMode _defaultMode = StudyMode.recall;
   bool _loading = true;
+  int _loadSeq = 0;
+  String _loadedDayKey = StudyDao.dayKey(DateTime.now());
 
   @override
   bool get wantKeepAlive => true;
@@ -58,21 +61,34 @@ class _StudyPageState extends State<StudyPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _signals.addListener(_onDataChanged);
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _signals.removeListener(_onDataChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (StudyDao.dayKey(DateTime.now()) != _loadedDayKey) {
+        _load();
+      }
+    }
   }
 
   void _onDataChanged() => _load();
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     try {
       final now = DateTime.now();
+      final todayKey = StudyDao.dayKey(now);
       final from = DateTime(now.year, now.month, now.day - 90);
 
       final results = await Future.wait([
@@ -87,7 +103,8 @@ class _StudyPageState extends State<StudyPage>
         _settings.studyMode(),
         _bookDao.tierStats(),
       ]);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
+      _loadedDayKey = todayKey;
       final counts = results[5] as Map<int, int>;
       final bandSum = counts.values.fold<int>(0, (a, b) => a + b);
       final tierStats = results[9] as TierStats;
@@ -113,7 +130,7 @@ class _StudyPageState extends State<StudyPage>
 
   Future<void> _start({required bool onlyReview, StudyMode? mode}) async {
     final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+      SmoothPageRoute<bool>(
         builder: (_) => StudySessionPage(
           onlyReview: onlyReview,
           initialMode: mode ?? _defaultMode,
@@ -126,7 +143,7 @@ class _StudyPageState extends State<StudyPage>
 
   Future<void> _openBlindListen() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const BlindListenPage()),
+      SmoothPageRoute<void>(builder: (_) => const BlindListenPage()),
     );
     if (!mounted) return;
     _load();
@@ -134,7 +151,7 @@ class _StudyPageState extends State<StudyPage>
 
   Future<void> _openLookup() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const LookupPage()),
+      SmoothPageRoute<void>(builder: (_) => const LookupPage()),
     );
     if (!mounted) return;
     _load();
@@ -143,7 +160,7 @@ class _StudyPageState extends State<StudyPage>
   Future<void> _openSpelling() async {
     if (_spellCount <= 0) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const SpellingPage()),
+      SmoothPageRoute<void>(builder: (_) => const SpellingPage()),
     );
     if (!mounted) return;
     _load();

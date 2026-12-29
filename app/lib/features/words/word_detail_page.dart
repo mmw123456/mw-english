@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
 import '../../app/widgets/example_line.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
@@ -107,7 +109,14 @@ class _WordDetailPageState extends State<WordDetailPage> {
   Future<void> _toggleStar() async {
     final d = _detail;
     if (d == null) return;
-    final next = await _dao.toggleStar(d.wordKey);
+    final bool next;
+    try {
+      next = await _dao.toggleStar(d.wordKey);
+      AppSignals.libraryUpdated();
+    } catch (_) {
+      if (mounted) _toast('星标没写进库，稍后再试');
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _detail = WordDetail(
@@ -160,7 +169,13 @@ class _WordDetailPageState extends State<WordDetailPage> {
   Future<void> _addToList() async {
     final d = _detail;
     if (d == null) return;
-    await _dao.addToMyList(d.wordKey);
+    try {
+      await _dao.addToMyList(d.wordKey);
+      AppSignals.libraryUpdated();
+    } catch (_) {
+      if (mounted) _toast('加入失败，稍后再试');
+      return;
+    }
     if (!mounted) return;
     _toast('已加入我的词表');
     _load();
@@ -169,7 +184,13 @@ class _WordDetailPageState extends State<WordDetailPage> {
   Future<void> _removeFromList() async {
     final d = _detail;
     if (d == null) return;
-    await _dao.removeFromMyList(d.wordKey);
+    try {
+      await _dao.removeFromMyList(d.wordKey);
+      AppSignals.libraryUpdated();
+    } catch (_) {
+      if (mounted) _toast('移除失败，稍后再试');
+      return;
+    }
     if (!mounted) return;
     _toast('已从我的词表移除');
     _load();
@@ -203,6 +224,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     if (ok != true || !mounted) return;
     try {
       await _studyDao.kill(d.wordKey);
+      AppSignals.libraryUpdated();
     } catch (_) {
       if (mounted) _toast('斩词没写进库，稍后再试');
       return;
@@ -217,6 +239,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     if (d == null) return;
     try {
       await _studyDao.restore(d.wordKey);
+      AppSignals.libraryUpdated();
     } catch (_) {
       if (mounted) _toast('恢复没写进库，稍后再试');
       return;
@@ -228,7 +251,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
 
   void _openWord(String word) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SmoothPageRoute<void>(
         builder: (_) => WordDetailPage(wordKey: word, displayWord: word),
       ),
     );
@@ -483,9 +506,14 @@ class _WordDetailPageState extends State<WordDetailPage> {
         Row(
           children: [
             if (d.phonetic.isNotEmpty) ...[
-              Text(
-                '/${d.phonetic}/',
-                style: text.bodyMedium?.copyWith(color: AppColors.of(context).textSecondary),
+              Flexible(
+                child: Text(
+                  '/${d.phonetic}/',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodyMedium
+                      ?.copyWith(color: AppColors.of(context).textSecondary),
+                ),
               ),
               const SizedBox(width: 12),
             ],
@@ -652,7 +680,7 @@ class _Chip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: highlight ? AppColors.of(context).surfaceMuted : AppColors.of(context).surfaceMuted,
+        color: AppColors.of(context).surfaceMuted,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: highlight ? AppColors.of(context).divider : Colors.transparent,
@@ -700,7 +728,7 @@ class _Tag extends StatelessWidget {
         // T4 次要：400 / 墨 62%（v0.7.9）。
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: AppColors.of(context).textTertiary,
-              fontSize: 10,
+              fontSize: 12,
             ),
       ),
     );
@@ -817,9 +845,14 @@ class _LinkRow extends StatelessWidget {
                 ),
                 if (phonetic != null && phonetic!.isNotEmpty) ...[
                   const SizedBox(width: 8),
-                  Text(
-                    '/$phonetic/',
-                    style: text.labelSmall?.copyWith(color: AppColors.of(context).textTertiary),
+                  Flexible(
+                    child: Text(
+                      '/$phonetic/',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall
+                          ?.copyWith(color: AppColors.of(context).textTertiary),
+                    ),
                   ),
                 ],
                 const Spacer(),

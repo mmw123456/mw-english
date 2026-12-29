@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../data/dao/vocab_book_dao.dart';
 
 /// 熟词快筛批量标已掌握 / 斩词（v0.15.0）。
@@ -38,6 +39,8 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
   final Set<String> _revealed = <String>{};
   bool _loading = true;
   bool _saving = false;
+  String? _error;
+  int _loadSeq = 0;
 
   @override
   void initState() {
@@ -46,11 +49,15 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    final seq = ++_loadSeq;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final list = widget.debugItems ??
           await _dao.loadScreenCandidates(tier: _tier, limit: 120);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = list;
         _mastered.clear();
@@ -58,12 +65,16 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _error = '待筛词表读取失败，请重试。';
+        _loading = false;
+      });
     }
   }
 
   void _toggleMastered(String key) {
+    if (_saving) return;
     setState(() {
       _killed.remove(key);
       if (!_mastered.remove(key)) _mastered.add(key);
@@ -71,6 +82,7 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
   }
 
   void _toggleKilled(String key) {
+    if (_saving) return;
     setState(() {
       _mastered.remove(key);
       if (!_killed.remove(key)) _killed.add(key);
@@ -78,6 +90,7 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
   }
 
   void _markAllVisibleMastered() {
+    if (_saving) return;
     setState(() {
       for (final item in _items.take(30)) {
         _killed.remove(item.wordKey);
@@ -88,13 +101,15 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
 
   Future<void> _commit() async {
     if (_saving || (_mastered.isEmpty && _killed.isEmpty)) return;
+    final masteredSnapshot = Set<String>.of(_mastered);
+    final killedSnapshot = Set<String>.of(_killed);
     setState(() => _saving = true);
     try {
       final res = widget.onCommit != null
-          ? await widget.onCommit!(_mastered, _killed)
+          ? await widget.onCommit!(masteredSnapshot, killedSnapshot)
           : await _dao.batchScreen(
-              masteredKeys: _mastered,
-              killedKeys: _killed,
+              masteredKeys: masteredSnapshot,
+              killedKeys: killedSnapshot,
             );
       AppSignals.libraryUpdated();
       if (!mounted) return;
@@ -107,7 +122,8 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
         setState(() {
           _items = _items
               .where((e) =>
-                  !_mastered.contains(e.wordKey) && !_killed.contains(e.wordKey))
+                  !masteredSnapshot.contains(e.wordKey) &&
+                  !killedSnapshot.contains(e.wordKey))
               .toList();
           _mastered.clear();
           _killed.clear();
@@ -139,7 +155,7 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
           if (_items.isNotEmpty)
             TextButton(
               key: const ValueKey('screen-select-30'),
-              onPressed: _markAllVisibleMastered,
+              onPressed: _saving ? null : _markAllVisibleMastered,
               child: const Text('前30全掌握'),
             ),
         ],
@@ -149,27 +165,41 @@ class _QuickScreenPageState extends State<QuickScreenPage> {
           if (widget.debugItems == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-              child: Row(
-                children: [
-                  for (final t in const ['1A', '1B', '3']) ...[
-                    if (t != '1A') const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text('Tier $t'),
-                      selected: _tier == t,
-                      onSelected: (_) {
-                        if (_tier == t) return;
-                        setState(() => _tier = t);
-                        _load();
-                      },
-                    ),
-                  ],
+              child: SlidingSegmented<String>(
+                items: const [
+                  (value: '1A', label: 'Tier 1A', key: null),
+                  (value: '1B', label: 'Tier 1B', key: null),
+                  (value: '3', label: 'Tier 3', key: null),
                 ],
+                selected: _tier,
+                onChanged: (t) {
+                  if (_saving || _tier == t) return;
+                  setState(() => _tier = t);
+                  _load();
+                },
               ),
             ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                : _items.isEmpty
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _error!,
+                              style: text.bodyMedium?.copyWith(color: p.textSecondary),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                              onPressed: _load,
+                              child: const Text('重试'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : _items.isEmpty
                     ? Center(
                         child: Text(
                           '当前分层已无待筛词条',

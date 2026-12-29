@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database;
 
 import '../db/app_database.dart';
 import '../study/fsrs_scheduler.dart';
+import '../study/word_lexicon.dart';
 
 /// 本地快照备份与恢复（v0.15.0）。
 ///
@@ -64,8 +65,30 @@ class BackupService {
       'exportedAtUtc': FsrsScheduler.ensureUtc(now ?? DateTime.now()).toIso8601String(),
       'tables': tables,
     };
-    return const JsonEncoder.withIndent('  ').convert(payload);
+    return jsonEncode(payload);
   }
+
+  static const Set<String> _numericStudyCols = <String>{
+    'box',
+    'due_at',
+    'streak',
+    'correct_count',
+    'wrong_count',
+    'first_seen_at',
+    'last_seen_at',
+    'starred',
+    'killed',
+    'started',
+    'retest',
+    'peak_box',
+    'fsrs_state',
+    'fsrs_stability',
+    'fsrs_difficulty',
+    'fsrs_reps',
+    'fsrs_lapses',
+    'audio_miss',
+    'audio_miss_count',
+  };
 
   /// 校验 JSON 快照内容（纯函数，单测直测）。
   static Map<String, List<Map<String, Object?>>> parseAndValidateJson(String raw) {
@@ -92,7 +115,16 @@ class BackupService {
         if (item is! Map) {
           throw BackupException('表 $table 存在非对象记录');
         }
-        rows.add(item.map((k, v) => MapEntry(k.toString(), v)));
+        final mapped = item.map((k, v) => MapEntry(k.toString(), v));
+        if (table == 'study_record') {
+          for (final col in _numericStudyCols) {
+            final v = mapped[col];
+            if (v != null && v is! num) {
+              throw BackupException('表 study_record 字段 $col 数值类型异常');
+            }
+          }
+        }
+        rows.add(mapped);
       }
       out[table] = rows;
     }
@@ -159,23 +191,23 @@ class BackupService {
     return Uint8List.fromList(utf8.encode(json));
   }
 
-  /// 导出当前库 SQLite 整库快照字节（先 checkpoint 保证写入落盘）。
-  static Future<Uint8List> exportSqliteBytes() async {
-    final db = await AppDatabase.open();
-    try {
-      await db.rawQuery('PRAGMA wal_checkpoint(FULL)');
-    } catch (_) {
-      // 非 WAL 模式忽略。
-    }
-    final path = await AppDatabase.dbFilePath();
-    final file = File(path);
-    if (!await file.exists()) {
-      throw const BackupException('找不到本地数据库文件');
-    }
-    return file.readAsBytes();
-  }
+  /// 导出当前库 SQLite 整库快照字节（在互斥锁内先 checkpoint TRUNCATE 后读盘防撕裂）。
+  static Future<Uint8List> exportSqliteBytes() => AppDatabase.runExclusive(() async {
+        final db = await AppDatabase.open();
+        try {
+          await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        } catch (_) {
+          // 非 WAL 模式忽略。
+        }
+        final path = await AppDatabase.dbFilePath();
+        final file = File(path);
+        if (!await file.exists()) {
+          throw const BackupException('找不到本地数据库文件');
+        }
+        return file.readAsBytes();
+      });
 
-  /// 在覆盖恢复前保存一份本地回滚快照。
+  /// 在覆盖恢复前保存一份本地回滚快照（调用方须已在互斥锁或 checkpoint 后）。
   static Future<String> savePreRestoreBackup() async {
     final path = await AppDatabase.dbFilePath();
     final src = File(path);
@@ -187,47 +219,77 @@ class BackupService {
     return backupPath;
   }
 
-  /// 从 JSON 字节恢复（自动留一份回滚副本）。
+  /// 从 JSON 字节恢复（先校验，再锁内 checkpoint 备份与事务恢复，最后清缓存）。
   static Future<int> restoreFromJsonBytes(Uint8List bytes) async {
     final raw = utf8.decode(bytes);
-    // 先校验，再备份，最后写库。
     parseAndValidateJson(raw);
-    await savePreRestoreBackup();
-    final db = await AppDatabase.open();
-    return restoreJsonToDb(db, raw);
+    return AppDatabase.runExclusive(() async {
+      final db = await AppDatabase.open();
+      try {
+        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch (_) {}
+      await savePreRestoreBackup();
+      final count = await restoreJsonToDb(db, raw);
+      WordLexicon.resetCache();
+      return count;
+    });
   }
 
-  /// 从 SQLite 快照字节恢复（校验文件头 + 留回滚副本 + 重开连接自动跑迁移）。
+  /// 从 SQLite 快照字节恢复（校验文件头 + 清理 WAL/SHM + quick_check + 失败自动回滚）。
   static Future<void> restoreFromSqliteBytes(Uint8List bytes) async {
     if (!isSqliteBytes(bytes)) {
       throw const BackupException('不是有效的 SQLite 数据库快照文件');
     }
-    final path = await AppDatabase.dbFilePath();
-    final backupPath = await savePreRestoreBackup();
-    final target = File(path);
-    await AppDatabase.close();
-    try {
-      final tmp = File('$path.restoring');
-      await tmp.writeAsBytes(bytes, flush: true);
-      await tmp.rename(path);
-      // 立刻尝试打开并校验表结构。
-      final db = await AppDatabase.open();
-      final check = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='study_record'",
-      );
-      if (check.isEmpty) {
-        throw const BackupException('快照中缺少 study_record 学习记录表');
-      }
-    } catch (e) {
-      // 回滚
+    return AppDatabase.runExclusive(() async {
+      final path = await AppDatabase.dbFilePath();
+      try {
+        final db = await AppDatabase.open();
+        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch (_) {}
+      final backupPath = await savePreRestoreBackup();
+      final target = File(path);
       await AppDatabase.close();
-      final bk = File(backupPath);
-      if (await bk.exists()) {
-        await bk.copy(target.path);
+      await AppDatabase.cleanSidecarFiles(path);
+      try {
+        final tmp = File('$path.restoring');
+        await tmp.writeAsBytes(bytes, flush: true);
+        await tmp.rename(path);
+        // 立刻打开并做完整性校验与核心表检查。
+        final db = await AppDatabase.open();
+        final qc = await db.rawQuery('PRAGMA quick_check');
+        final qcVal = qc.isEmpty ? '' : (qc.first.values.first?.toString() ?? '').toLowerCase();
+        if (qcVal != 'ok') {
+          throw BackupException('数据库完整性校验失败：$qcVal');
+        }
+        for (final requiredTable in const ['study_record', 'my_words', 'words']) {
+          final check = await db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            [requiredTable],
+          );
+          if (check.isEmpty) {
+            throw BackupException('快照中缺少必需数据表 $requiredTable');
+          }
+        }
+        final dictCount = (await db.rawQuery('SELECT COUNT(*) AS c FROM words'))
+                .first['c'] as int? ??
+            0;
+        if (dictCount <= 0) {
+          throw const BackupException('快照中词典表 words 为空');
+        }
+        WordLexicon.resetCache();
+      } catch (e) {
+        // 回滚（同样先清理失败快照残留的 WAL/SHM）
+        await AppDatabase.close();
+        await AppDatabase.cleanSidecarFiles(path);
+        final bk = File(backupPath);
+        if (await bk.exists()) {
+          await bk.copy(target.path);
+        }
+        WordLexicon.resetCache();
+        if (e is BackupException) rethrow;
+        throw BackupException('恢复失败已自动回滚：$e');
       }
-      if (e is BackupException) rethrow;
-      throw BackupException('恢复失败已自动回滚：$e');
-    }
+    });
   }
 }
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/shell_padding.dart';
+import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../data/article/article_service.dart';
@@ -45,7 +46,18 @@ class _ReadingPageState extends State<ReadingPage>
   @override
   void initState() {
     super.initState();
+    AppSignals.libraryChanged.addListener(_onLibraryChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    AppSignals.libraryChanged.removeListener(_onLibraryChanged);
+    super.dispose();
+  }
+
+  void _onLibraryChanged() {
+    if (mounted) _load();
   }
 
   Future<void> _load() async {

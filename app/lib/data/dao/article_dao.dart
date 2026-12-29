@@ -1,4 +1,4 @@
-import 'package:sqflite/sqflite.dart' show DatabaseExecutor, Sqflite;
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, DatabaseExecutor, Sqflite;
 
 import '../db/app_database.dart';
 import '../models/article.dart';
@@ -134,10 +134,14 @@ Future<void> linkWords(
     final key = k.trim().toLowerCase();
     if (key.isEmpty) continue;
     any = true;
-    batch.insert('article_word', {
-      'article_id': articleId,
-      'word_key': key,
-    });
+    batch.insert(
+      'article_word',
+      {
+        'article_id': articleId,
+        'word_key': key,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
   }
   if (any) await batch.commit(noResult: true);
 }

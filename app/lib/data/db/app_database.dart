@@ -36,8 +36,30 @@ class AppDatabase {
 
   static Database? _db;
   static Future<Database>? _opening;
+  static Future<void> _exclusiveChain = Future<void>.value();
   static bool _synonymsSeeded = false;
   static bool _tiersSeeded = false;
+
+  /// 清理 SQLite 伴随日志/共享内存文件（恢复与回滚前必调）。
+  static Future<void> cleanSidecarFiles(String path) async {
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      final f = File('$path$suffix');
+      if (await f.exists()) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 串行独占操作（供备份/恢复等跨 close/open 步骤防止并发重开撞列或撕裂）。
+  static Future<T> runExclusive<T>(Future<T> Function() action) {
+    final prev = _exclusiveChain;
+    late final Future<T> result;
+    result = prev.catchError((Object _) {}).then((_) => action());
+    _exclusiveChain = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   /// 拿到数据库文件路径。
   static Future<String> dbFilePath() async {
@@ -45,22 +67,35 @@ class AppDatabase {
     return p.join(dir, fileName);
   }
 
-  /// 拿到数据库连接。
+  /// 拿到数据库连接（串行防重入，避免并发进入 `_ensureAllColumns` 撞列）。
   static Future<Database> open() {
     final existing = _db;
-    if (existing != null) return Future.value(existing);
-    return _opening ??= _openInternal().then((db) {
+    if (existing != null && existing.isOpen) return Future.value(existing);
+    if (existing != null && !existing.isOpen) _db = null;
+
+    final inflight = _opening;
+    if (inflight != null) return inflight;
+
+    final future = _openInternal().then((db) {
       _db = db;
-      _opening = null;
       return db;
     }).catchError((Object e) {
-      _opening = null;
       throw DatabaseUnavailable(e);
+    }).whenComplete(() {
+      _opening = null;
     });
+    _opening = future;
+    return future;
   }
 
-  /// 关闭连接。测试、热重载与快照恢复前用。
+  /// 关闭连接（先等待在途 open 完成，防旧句柄回写 `_db`）。
   static Future<void> close() async {
+    final inflight = _opening;
+    if (inflight != null) {
+      try {
+        await inflight;
+      } catch (_) {}
+    }
     final db = _db;
     _db = null;
     _opening = null;
@@ -124,7 +159,7 @@ class AppDatabase {
 
   static Future<Set<String>> _columnsOf(DatabaseExecutor db, String table) async {
     final rows = await db.rawQuery('PRAGMA table_info($table)');
-    return rows.map((r) => r['name'] as String).toSet();
+    return rows.map((r) => (r['name'] as String).toLowerCase()).toSet();
   }
 
   static Future<void> _ensureColumn(
@@ -134,9 +169,10 @@ class AppDatabase {
     String name,
     String def,
   ) async {
-    if (existing.contains(name)) return;
+    final key = name.toLowerCase();
+    if (existing.contains(key)) return;
     await db.execute('ALTER TABLE $table ADD COLUMN $name $def');
-    existing.add(name);
+    existing.add(key);
   }
 
   /// 只读迁移：`leitner_box` 1–6 → FSRS-6 卡片状态（强 UTC，幂等）。
@@ -229,8 +265,36 @@ class AppDatabase {
       },
       where: 'no = 257',
     );
-    for (final table in ['study_record', 'user_added_words', 'synonyms']) {
-      await db.delete(table, where: 'word_key = ?', whereArgs: [fixed]);
+    for (final table in [
+      'study_record',
+      'user_added_words',
+      'synonyms',
+      'study_log',
+      'daily_stat',
+      'article_word',
+      'vocab_book_word',
+    ]) {
+      final tableExists = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        [table],
+      );
+      if (tableExists.isEmpty) continue;
+      final hasFixed = await db.rawQuery(
+        'SELECT 1 FROM $table WHERE word_key = ? LIMIT 1',
+        [fixed],
+      );
+      if (hasFixed.isNotEmpty) {
+        // 若目标键已有进度/记录，保留目标键并清掉旧键避免冲突覆盖。
+        if (table == 'study_record' ||
+            table == 'user_added_words' ||
+            table == 'synonyms' ||
+            table == 'daily_stat' ||
+            table == 'article_word' ||
+            table == 'vocab_book_word') {
+          await db.delete(table, where: 'word_key = ?', whereArgs: [broken]);
+          continue;
+        }
+      }
       await db.update(
         table,
         {'word_key': fixed},
@@ -246,10 +310,17 @@ class AppDatabase {
 
     await Directory(dir).create(recursive: true);
     final data = await rootBundle.load(assetPath);
-    await file.writeAsBytes(
-      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      flush: true,
-    );
+    final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    final tmp = File('$path.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    if (await tmp.length() != bytes.length) {
+      try {
+        await tmp.delete();
+      } catch (_) {}
+      throw const FileSystemException('词典资产复制不完整');
+    }
+    await cleanSidecarFiles(path);
+    await tmp.rename(path);
   }
 
   static Future<void> _createUserTables(Database db) async {
@@ -463,7 +534,7 @@ class AppDatabase {
       await batch.commit(noResult: true);
       _synonymsSeeded = true;
     } catch (_) {
-      _synonymsSeeded = true;
+      // 瞬时失败不锁死标志位，允许下次打开重试。
     }
   }
 
@@ -538,10 +609,9 @@ class AppDatabase {
     try {
       await IeltsTierBank.ensureLoaded();
       await seedIeltsCoreBook(db);
-    } catch (_) {
-      // 缺少资源时不阻塞打开库。
-    } finally {
       _tiersSeeded = true;
+    } catch (_) {
+      // 缺少资源或瞬时失败时不阻塞打开库，也不锁死标志位以便下次重试。
     }
   }
 }

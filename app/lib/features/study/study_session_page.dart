@@ -6,11 +6,14 @@ import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_defaults.dart';
+import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/liquid_glass.dart';
 import '../../app/widgets/box_badge.dart';
 import '../../app/widgets/example_line.dart';
+import '../../app/widgets/motion_kit.dart';
+import '../../app/widgets/press_scale.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/db/app_database.dart';
@@ -73,7 +76,8 @@ class _StudySessionView extends StatefulWidget {
   State<_StudySessionView> createState() => _StudySessionPageState();
 }
 
-class _StudySessionPageState extends State<_StudySessionView> {
+class _StudySessionPageState extends State<_StudySessionView>
+    with WidgetsBindingObserver {
   static const _dao = StudyDao();
   static const _settings = SettingsDao();
   static final FsrsScheduler _fsrs = FsrsScheduler();
@@ -91,8 +95,12 @@ class _StudySessionPageState extends State<_StudySessionView> {
   bool _revealed = false;
   CardProgress _progress = CardProgress();
   bool _busy = false;
+  bool _dirty = false;
+  bool _vanishing = false;
+  int _vanishTick = 0;
   Timer? _advanceTimer;
   Timer? _studyTimer;
+  String _studyDayKey = StudyDao.dayKey(DateTime.now());
   int _unsavedSeconds = 0;
   int _baseTodaySeconds = 0;
   bool _softRemindedNotified = false;
@@ -111,19 +119,60 @@ class _StudySessionPageState extends State<_StudySessionView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
-    if (widget.debugSessionBuilder == null) {
-      _studyTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-        _unsavedSeconds += 30;
-        _flushStudyTime();
-      });
+    _startStudyTimer();
+  }
+
+  void _startStudyTimer() {
+    if (widget.debugSessionBuilder != null) return;
+    _studyTimer?.cancel();
+    _studyTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      final today = StudyDao.dayKey(DateTime.now());
+      if (today != _studyDayKey) {
+        _studyDayKey = today;
+        _unsavedSeconds = 0;
+        _baseTodaySeconds = 0;
+        _softRemindedNotified = false;
+        _meltdownNotified = false;
+      }
+      _unsavedSeconds += 30;
+      _flushStudyTime();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (widget.debugSessionBuilder != null) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _studyTimer?.cancel();
+      _studyTimer = null;
+      unawaited(_flushStudyTime());
+    } else if (state == AppLifecycleState.resumed) {
+      final today = StudyDao.dayKey(DateTime.now());
+      if (today != _studyDayKey) {
+        _studyDayKey = today;
+        _unsavedSeconds = 0;
+        _baseTodaySeconds = 0;
+        if (mounted) {
+          setState(() {
+            _softRemindedNotified = false;
+            _meltdownNotified = false;
+          });
+        }
+      }
+      _startStudyTimer();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _advanceTimer?.cancel();
     _studyTimer?.cancel();
+    unawaited(Speech.stop());
     if (widget.debugSessionBuilder == null && _unsavedSeconds > 0) {
       unawaited(_settings.addStudySeconds(_unsavedSeconds).catchError((Object _) => 0));
     }
@@ -136,6 +185,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
     _unsavedSeconds = 0;
     try {
       final total = await _settings.addStudySeconds(delta);
+      _dirty = true;
       if (!mounted) return;
       final melted = isSessionMeltedDown(
         elapsedSeconds: total,
@@ -154,7 +204,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
         });
       }
     } catch (_) {
-      // 忽略计时写库异常。
+      // 写库失败回补未落盘秒数，防丢失。
+      _unsavedSeconds += delta;
     }
   }
 
@@ -224,6 +275,7 @@ class _StudySessionPageState extends State<_StudySessionView> {
         _firstRight++;
       }
       _busy = true;
+      _dirty = true;
     });
 
     if (widget.debugOnRate != null) {
@@ -349,6 +401,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
     _busy = true;
     try {
       await _dao.kill(card.wordKey);
+      _dirty = true;
+      AppSignals.libraryUpdated();
     } catch (_) {
       _busy = false;
       if (mounted) {
@@ -359,7 +413,18 @@ class _StudySessionPageState extends State<_StudySessionView> {
       return;
     }
     if (!mounted) return;
-    _dropWord(card.wordKey);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _dropWord(card.wordKey);
+      return;
+    }
+    setState(() {
+      _vanishing = true;
+      _vanishTick++;
+    });
+    final wordKey = card.wordKey;
+    Timer(const Duration(milliseconds: 520), () {
+      if (mounted) _dropWord(wordKey);
+    });
   }
 
   void _dropWord(String wordKey) {
@@ -369,7 +434,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
       _progress = CardProgress();
       _revealed = false;
       _busy = false;
-      _entrance = false;
+      _vanishing = false;
+      _entrance = true;
       if (_index > _queue.length) _index = _queue.length;
     });
     _autoSpeak();
@@ -426,6 +492,8 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   void _switchMode(StudyMode next) {
+    // 正在异步写库或四选一 500ms 过渡期禁止切模式，防重复计分与跳卡。
+    if (_busy || _progress.resolved) return;
     _advanceTimer?.cancel();
     setState(() {
       _mode = next;
@@ -452,14 +520,16 @@ class _StudySessionPageState extends State<_StudySessionView> {
   }
 
   Future<void> _openLookup() async {
+    _advanceTimer?.cancel();
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const LookupPage()),
+      SmoothPageRoute<void>(builder: (_) => const LookupPage()),
     );
   }
 
   Future<bool> _openDetail(String wordKey, {bool showNext = false}) async {
+    _advanceTimer?.cancel();
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      SmoothPageRoute<void>(
         builder: (_) => WordDetailPage(
           wordKey: wordKey,
           showNext: showNext,
@@ -478,11 +548,17 @@ class _StudySessionPageState extends State<_StudySessionView> {
   Future<void> _openDetailFromTop(String wordKey) async {
     final killed = await _openDetail(wordKey);
     if (!mounted || !killed) return;
+    _dirty = true;
+    AppSignals.libraryUpdated();
     _dropWord(wordKey);
   }
 
-  void _close() {
-    Navigator.of(context).pop(_index > 0);
+  Future<void> _close() async {
+    if (widget.debugSessionBuilder == null && _unsavedSeconds > 0) {
+      await _flushStudyTime();
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop(_dirty || _index > 0);
   }
 
   @override
@@ -656,201 +732,334 @@ class _StudySessionPageState extends State<_StudySessionView> {
           ],
         ),
         const SizedBox(height: 16),
-        Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 260),
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
-            border: Border.all(color: p.divider, width: 0.5),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // 底部叠卡层次（提示队列仍有后续词条）
+            if (_index + 1 < _queue.length)
+              Positioned(
+                left: 10,
+                right: 10,
+                top: 8,
+                bottom: -8,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: p.surface.withValues(alpha: p.isDark ? 0.45 : 0.62),
+                      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                      border: Border.all(color: p.divider, width: 0.5),
+                    ),
+                  ),
+                ),
+              ),
+            AnimatedOpacity(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              opacity: _vanishing ? 0.0 : 1.0,
+              child: AnimatedScale(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
+                scale: _vanishing ? 0.94 : 1.0,
+                child: FlipCard3D(
+                  key: ValueKey('recall-flip-${card.wordKey}'),
+                  flipped: _revealed,
+                  front: Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(minHeight: 248),
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                      border: Border.all(color: p.divider, width: 0.5),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (card.familyWords.isNotEmpty) ...[
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final fam in card.familyWords.take(2))
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: p.surfaceMuted,
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              '同族 $fam',
+                                              style: text.labelSmall?.copyWith(
+                                                color: p.textSecondary,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(card.word, style: text.displaySmall),
+                                  ),
+                                  if (card.phonetic.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '/${card.phonetic}/',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodyLarge?.copyWith(color: p.textSecondary),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Column(
+                              children: [
+                                IconButton(
+                                  key: const ValueKey('recall-speak'),
+                                  onPressed: () => _speak(card.word),
+                                  tooltip: '发音',
+                                  icon: Icon(Icons.volume_up_rounded, color: p.textPrimary),
+                                ),
+                                IconButton(
+                                  key: const ValueKey('card-lookup'),
+                                  onPressed: _openLookup,
+                                  tooltip: '查词',
+                                  icon: Icon(
+                                    Icons.search_rounded,
+                                    size: 20,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          child: Center(
+                            child: Text(
+                              '先心默核心意思，再点下方翻面',
+                              key: const ValueKey('recall-front-hint'),
+                              style: text.bodySmall?.copyWith(color: p.textTertiary),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  back: Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(minHeight: 248),
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                      border: Border.all(color: p.divider, width: 0.5),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (card.familyWords.isNotEmpty) ...[
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              for (final fam in card.familyWords.take(2))
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: p.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '同族 $fam',
-                                    style: text.labelSmall?.copyWith(
-                                      color: p.textSecondary,
-                                      fontSize: 12,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      card.word,
+                                      style: text.headlineSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                                  if (card.phonetic.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '/${card.phonetic}/',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodySmall?.copyWith(color: p.textSecondary),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => _speak(card.word),
+                              tooltip: '发音',
+                              icon: Icon(Icons.volume_up_rounded, color: p.textPrimary),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Divider(height: 1, color: p.divider),
+                        const SizedBox(height: 12),
+                        // 主动回忆翻面优先展示完整常用多词性义项（修复旧 PDF 截断缺常用义）
+                        Text(
+                          card.meaningEcdict.isNotEmpty
+                              ? card.meaningEcdict
+                              : card.meaning,
+                          key: const ValueKey('recall-meaning'),
+                          style: text.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            height: 1.5,
                           ),
-                          const SizedBox(height: 10),
+                        ),
+                        if (examples.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: p.surfaceMuted,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: ExampleLine(example: examples.first, dense: true),
+                          ),
                         ],
-                        Text(card.word, style: text.displaySmall),
-                        if (card.phonetic.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            '/${card.phonetic}/',
-                            style: text.bodyLarge
-                                ?.copyWith(color: p.textSecondary),
+                        if (card.confusable.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.confBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '易混 · ${card.confusable}',
+                              style: text.labelSmall?.copyWith(
+                                color: p.confFg,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
                   ),
-                  Column(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('recall-speak'),
-                        onPressed: () => _speak(card.word),
-                        tooltip: '发音',
-                        icon: Icon(Icons.volume_up_rounded, color: p.textPrimary),
-                      ),
-                      IconButton(
-                        key: const ValueKey('card-lookup'),
-                        onPressed: _openLookup,
-                        tooltip: '查词',
-                        icon: Icon(
-                          Icons.search_rounded,
-                          size: 20,
-                          color: p.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              if (!_revealed)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Center(
-                    child: Text(
-                      '先心默核心意思，再点下方翻面',
-                      key: const ValueKey('recall-front-hint'),
-                      style: text.bodySmall?.copyWith(color: p.textTertiary),
-                    ),
-                  ),
-                )
-              else
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Divider(height: 1, color: p.divider),
-                    const SizedBox(height: 16),
-                    Text(
-                      card.meaning.isNotEmpty ? card.meaning : card.meaningEcdict,
-                      key: const ValueKey('recall-meaning'),
-                      style: text.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        height: 1.5,
-                      ),
-                    ),
-                    if (examples.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: p.surfaceMuted,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: ExampleLine(example: examples.first, dense: true),
-                      ),
-                    ],
-                    if (card.confusable.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.confBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '易混 · ${card.confusable}',
-                          style: text.labelSmall?.copyWith(
-                            color: p.confFg,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+            Positioned.fill(
+              left: -16,
+              right: -16,
+              top: -16,
+              bottom: -16,
+              child: VanishParticleOverlay(triggerKey: _vanishTick),
+            ),
+          ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 20),
         if (!_revealed)
           SizedBox(
             width: double.infinity,
-            child: p.isDark
-                ? FilledButton(
-                    key: const ValueKey('recall-reveal-btn'),
-                    onPressed: () => setState(() => _revealed = true),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: p.primaryBtnBg,
-                      foregroundColor: p.primaryBtnFg,
-                      minimumSize: const Size.fromHeight(54),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+            child: PressScale(
+              child: p.isDark
+                  ? FilledButton(
+                      key: const ValueKey('recall-reveal-btn'),
+                      onPressed: () => setState(() => _revealed = true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: p.primaryBtnBg,
+                        foregroundColor: p.primaryBtnFg,
+                        minimumSize: const Size.fromHeight(54),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
-                    ),
-                    child: const Text('显示释义'),
-                  )
-                : GlassSurface(
-                    key: const ValueKey('recall-reveal-btn'),
-                    onTap: () => setState(() => _revealed = true),
-                    radius: 18,
-                    blur: 0,
-                    tintColor: p.ringOrange,
-                    tintAlpha: 0.12,
-                    minHeight: 54,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Center(
-                      child: Text(
-                        '显示释义',
-                        style: text.labelLarge?.copyWith(
-                          color: p.primaryBtnFg,
+                      child: const Text('显示释义'),
+                    )
+                  : GlassSurface(
+                      key: const ValueKey('recall-reveal-btn'),
+                      onTap: () => setState(() => _revealed = true),
+                      radius: 18,
+                      blur: 0,
+                      tintColor: p.ringOrange,
+                      tintAlpha: 0.12,
+                      minHeight: 54,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Center(
+                        child: Text(
+                          '显示释义',
+                          style: text.labelLarge?.copyWith(
+                            color: p.primaryBtnFg,
+                          ),
                         ),
                       ),
                     ),
-                  ),
+            ),
           )
         else
-          Row(
+          // 2×2 大热区评分网格（解决 320px 下 4 等分仅 54.7px 易折行参差）
+          Column(
             children: [
-              for (var i = 0; i < RecallRating.values.length; i++) ...[
-                if (i > 0) const SizedBox(width: 7),
-                Expanded(
-                  child: _RateButton(
-                    rating: RecallRating.values[i],
-                    intervalLabel: previews[RecallRating.values[i]] ?? '',
-                    palette: p,
-                    onTap: _busy ? null : () => _rateRecall(RecallRating.values[i]),
+              Row(
+                children: [
+                  Expanded(
+                    child: _RateButton(
+                      rating: RecallRating.again,
+                      intervalLabel: previews[RecallRating.again] ?? '',
+                      palette: p,
+                      onTap: _busy ? null : () => _rateRecall(RecallRating.again),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _RateButton(
+                      rating: RecallRating.hard,
+                      intervalLabel: previews[RecallRating.hard] ?? '',
+                      palette: p,
+                      onTap: _busy ? null : () => _rateRecall(RecallRating.hard),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _RateButton(
+                      rating: RecallRating.good,
+                      intervalLabel: previews[RecallRating.good] ?? '',
+                      palette: p,
+                      onTap: _busy ? null : () => _rateRecall(RecallRating.good),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _RateButton(
+                      rating: RecallRating.easy,
+                      intervalLabel: previews[RecallRating.easy] ?? '',
+                      palette: p,
+                      onTap: _busy ? null : () => _rateRecall(RecallRating.easy),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         const SizedBox(height: 14),
@@ -959,37 +1168,25 @@ class _StudySessionPageState extends State<_StudySessionView> {
           icon: Icons.style_outlined,
           label: '切回主动回忆',
           palette: p,
-          onTap: () => _switchMode(StudyMode.recall),
+          onTap: (_busy || _progress.resolved)
+              ? null
+              : () => _switchMode(StudyMode.recall),
         ),
       ],
     );
   }
 
+  /// 单列全宽舒展选项列表（解决 320px 下 2×2 仅 75px 释义窄栏问题）。
   Widget _optionGrid(StudyCard card) {
     final n = card.options.length;
-    final rows = <Widget>[];
-    for (var i = 0; i < n; i += 2) {
-      rows.add(
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _optionTile(i, card.options[i], card)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: i + 1 < n
-                    ? _optionTile(i + 1, card.options[i + 1], card)
-                    : const SizedBox(),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (i + 2 < n) rows.add(const SizedBox(height: 10));
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows,
+      children: [
+        for (var i = 0; i < n; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _optionTile(i, card.options[i], card),
+        ],
+      ],
     );
   }
 
@@ -1044,6 +1241,14 @@ class _StudySessionPageState extends State<_StudySessionView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('这一轮结束了', style: text.headlineSmall),
+            const SizedBox(height: 18),
+            Center(
+              child: ScoreRevealRing(
+                percent: rate,
+                label: total == 0 ? '本轮完成' : '本轮通过率',
+                size: 196,
+              ),
+            ),
             const SizedBox(height: 20),
             _summaryRow('新词', '$_newDone'),
             _summaryRow('复习', '$_reviewDone'),
@@ -1102,38 +1307,54 @@ class _RateButton extends StatelessWidget {
       RecallRating.good => (palette.rateGoodBg, palette.rateGoodBorder),
       RecallRating.easy => (palette.rateEasyBg, palette.rateEasyBorder),
     };
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        key: ValueKey('rate-${rating.name}'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 56),
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-          decoration: BoxDecoration(
+    return PressScale(
+      enabled: onTap != null,
+      child: Semantics(
+        button: true,
+        label: '${rating.label} $intervalLabel',
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: ValueKey('rate-${rating.name}'),
+            onTap: onTap,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border, width: 1),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                rating.label,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: palette.textPrimary,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 54),
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: border, width: 1),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    rating.label,
+                    maxLines: 1,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: palette.textPrimary,
+                        ),
+                  ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        intervalLabel,
+                        maxLines: 1,
+                        style: AppTheme.numeric(
+                          Theme.of(context).textTheme.labelSmall,
+                        ).copyWith(
+                          color: palette.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                intervalLabel,
-                style: AppTheme.numeric(
-                  Theme.of(context).textTheme.labelSmall,
-                ).copyWith(color: palette.textSecondary, fontSize: 12),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1428,7 +1649,8 @@ class _SpringInState extends State<_SpringIn>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.animate) return widget.child;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    if (!widget.animate || disableAnim) return widget.child;
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
@@ -1482,6 +1704,7 @@ class _GlassOptionState extends State<_GlassOption>
   Offset _focal = Offset.zero;
   Size _size = Size.zero;
   bool _wrongVisible = false;
+  bool _didSyncInit = false;
 
   @override
   void initState() {
@@ -1491,7 +1714,15 @@ class _GlassOptionState extends State<_GlassOption>
         setState(() => _wrongVisible = true);
       }
     });
-    _sync(widget.state);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didSyncInit) {
+      _didSyncInit = true;
+      _sync(widget.state);
+    }
   }
 
   @override
@@ -1501,12 +1732,22 @@ class _GlassOptionState extends State<_GlassOption>
   }
 
   void _sync(OptionState now) {
+    final disable = mounted && MediaQuery.disableAnimationsOf(context);
     switch (now) {
       case OptionState.wrong:
-        _wrongVisible = false;
-        _shake.forward(from: 0);
+        if (disable) {
+          _wrongVisible = true;
+          _shake.value = 1;
+        } else {
+          _wrongVisible = false;
+          _shake.forward(from: 0);
+        }
       case OptionState.correct:
-        _resolve.forward(from: 0);
+        if (disable) {
+          _resolve.value = 1;
+        } else {
+          _resolve.forward(from: 0);
+        }
       case OptionState.neutral:
         _wrongVisible = false;
         _press.value = 0;
@@ -1589,53 +1830,72 @@ class _GlassOptionState extends State<_GlassOption>
         final scale =
             (1 - (1 - LiquidGlass.pressScale) * press) * (1 + 0.03 * resolve);
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: widget.onTap == null ? null : _down,
-          onTapUp: widget.onTap == null ? null : (_) => _release(),
-          onTapCancel: widget.onTap == null ? null : _release,
-          onTap: widget.onTap,
-          child: Transform.translate(
-            offset: Offset(shakeX, 0),
-            child: Transform.scale(
-              scale: scale,
-              child: Transform(
-                transform: tilt,
-                alignment: Alignment.center,
-                child: GlassSurface(
-                  minHeight: 76,
-                  radius: LiquidGlass.bevel,
-                  tintColor: tintColor,
-                  tintAlpha: tintAlpha,
-                  highlight: highlight,
-                  shadow: shadow,
-                  overlay: glow > 0.01
-                      ? _TouchGlow(focal: _focal, opacity: glow)
-                      : null,
-                  child: Row(
-                    children: [
-                      Text(
-                        String.fromCharCode(65 + widget.index),
-                        style: text.labelLarge?.copyWith(color: letterFg),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          widget.label,
-                          style: text.titleMedium?.copyWith(color: fg),
-                        ),
-                      ),
-                      if (state == OptionState.correct)
-                        SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CustomPaint(
-                            painter: _CheckPainter(resolve, fg),
+        return Semantics(
+          button: true,
+          enabled: widget.onTap != null,
+          label: widget.label,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: widget.onTap == null ? null : _down,
+            onTapUp: widget.onTap == null ? null : (_) => _release(),
+            onTapCancel: widget.onTap == null ? null : _release,
+            onTap: widget.onTap,
+            child: Transform.translate(
+              offset: Offset(shakeX, 0),
+              child: Transform.scale(
+                scale: scale,
+                child: Transform(
+                  transform: tilt,
+                  alignment: Alignment.center,
+                  child: GlassSurface(
+                    // 单列四选一设 blur: 0 避免 8 层 BackdropFilter 在低端机掉帧
+                    blur: 0,
+                    minHeight: 58,
+                    radius: LiquidGlass.bevel,
+                    tintColor: tintColor,
+                    tintAlpha: tintAlpha,
+                    highlight: highlight,
+                    shadow: shadow,
+                    overlay: glow > 0.01
+                        ? _TouchGlow(focal: _focal, opacity: glow)
+                        : null,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 26,
+                          height: 26,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: p.surfaceMuted,
+                            borderRadius: BorderRadius.circular(8),
                           ),
-                        )
-                      else if (showWrong)
-                        Icon(Icons.close_rounded, color: fg, size: 20),
-                    ],
+                          child: Text(
+                            String.fromCharCode(65 + widget.index),
+                            style: text.labelSmall?.copyWith(
+                              color: letterFg,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            widget.label,
+                            style: text.titleMedium?.copyWith(color: fg),
+                          ),
+                        ),
+                        if (state == OptionState.correct)
+                          SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CustomPaint(
+                              painter: _CheckPainter(resolve, fg),
+                            ),
+                          )
+                        else if (showWrong)
+                          Icon(Icons.close_rounded, color: fg, size: 20),
+                      ],
+                    ),
                   ),
                 ),
               ),

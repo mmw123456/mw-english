@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_signals.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/widgets/box_badge.dart';
 import '../../app/widgets/example_line.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/dao/study_dao.dart';
 import '../../data/examples/example_bank.dart';
@@ -72,13 +74,17 @@ class _BlindListenPageState extends State<BlindListenPage> {
 
   int _pauseSec = 2;
   int _remainingSec = 0;
+  int _accentSeq = 0;
+  bool _accentTouched = false;
   late BlindAccent _accent = widget.initialAccent ?? BlindAccent.us;
   String? _accentNotice;
+  String? _error;
   _BlindStage _stage = _BlindStage.playing;
   WordExample? _example;
   bool _loading = true;
   bool _busy = false;
   Timer? _countdown;
+  Timer? _playFallback;
 
   StudyCard? get _card =>
       _index >= 0 && _index < _cards.length ? _cards[_index] : null;
@@ -92,10 +98,19 @@ class _BlindListenPageState extends State<BlindListenPage> {
   @override
   void dispose() {
     _countdown?.cancel();
+    _playFallback?.cancel();
+    unawaited(Speech.stop());
+    if (_accentTouched && widget.debugCards == null) {
+      unawaited(Speech.setAccent(BlindAccent.us.localeTag));
+    }
     super.dispose();
   }
 
   Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       await ExampleBank.ensureLoaded();
       final cards = widget.debugCards ?? await _dao.loadBlindQueue();
@@ -123,7 +138,10 @@ class _BlindListenPageState extends State<BlindListenPage> {
       if (_cards.isNotEmpty) _playCurrent();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _error = '盲测词表加载失败，请重试。';
+        _loading = false;
+      });
     }
   }
 
@@ -131,18 +149,30 @@ class _BlindListenPageState extends State<BlindListenPage> {
     final card = _card;
     if (card == null) return;
     _countdown?.cancel();
+    _playFallback?.cancel();
     final examples = ExampleBank.forWord(card.wordKey);
     setState(() {
       _stage = _BlindStage.playing;
       _remainingSec = _pauseSec;
       _example = examples.isEmpty ? null : examples.first;
     });
-    unawaited(_speak(card.word));
-    _startPauseCountdown();
+    unawaited(
+      _speak(card.word).whenComplete(() {
+        if (!mounted || _stage != _BlindStage.playing) return;
+        _startPauseCountdown();
+      }),
+    );
+    // 兜底：若 TTS 未回调或被静音，短暂播音期后仍正常进入倒计时。
+    _playFallback = Timer(const Duration(milliseconds: 650), () {
+      if (mounted && _stage == _BlindStage.playing) {
+        _startPauseCountdown();
+      }
+    });
   }
 
   void _startPauseCountdown() {
     _countdown?.cancel();
+    _playFallback?.cancel();
     setState(() {
       _stage = _BlindStage.paused;
       _remainingSec = _pauseSec;
@@ -163,6 +193,7 @@ class _BlindListenPageState extends State<BlindListenPage> {
 
   void _reveal() {
     _countdown?.cancel();
+    _playFallback?.cancel();
     setState(() => _stage = _BlindStage.revealed);
   }
 
@@ -174,6 +205,8 @@ class _BlindListenPageState extends State<BlindListenPage> {
 
   Future<void> _switchAccent(BlindAccent next) async {
     if (next == _accent) return;
+    final seq = ++_accentSeq;
+    _accentTouched = true;
     setState(() {
       _accent = next;
       _accentNotice = null;
@@ -182,7 +215,7 @@ class _BlindListenPageState extends State<BlindListenPage> {
     if (widget.debugCards == null) {
       unawaited(_settings.setBlindAccent(next).catchError((Object _) {}));
     }
-    if (!mounted) return;
+    if (!mounted || seq != _accentSeq) return;
     if (!ok && widget.debugCards == null) {
       setState(() {
         _accentNotice = '当前设备未安装${next.label}语音包，沿用系统默认语音';
@@ -195,43 +228,22 @@ class _BlindListenPageState extends State<BlindListenPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '本组口音（固定）',
-              style: text.labelSmall?.copyWith(color: p.textTertiary),
-            ),
+        Text(
+          '本组口音（固定）',
+          style: text.labelSmall?.copyWith(color: p.textTertiary),
+        ),
+        const SizedBox(height: 6),
+        SlidingSegmented<BlindAccent>(
+          items: [
             for (final acc in BlindAccent.values)
-              InkWell(
+              (
+                value: acc,
+                label: acc.label,
                 key: ValueKey('blind-accent-${acc.name}'),
-                onTap: () => _switchAccent(acc),
-                borderRadius: BorderRadius.circular(999),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: _accent == acc
-                        ? (p.isDark ? p.primaryBtnBg : p.textPrimary)
-                        : p.surfaceMuted,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.divider, width: 0.5),
-                  ),
-                  child: Text(
-                    acc.label,
-                    style: text.labelSmall?.copyWith(
-                      color: _accent == acc
-                          ? (p.isDark ? p.primaryBtnFg : p.background)
-                          : p.textSecondary,
-                      fontWeight:
-                          _accent == acc ? FontWeight.w700 : FontWeight.w400,
-                    ),
-                  ),
-                ),
               ),
           ],
+          selected: _accent,
+          onChanged: _switchAccent,
         ),
         if (_accentNotice != null) ...[
           const SizedBox(height: 6),
@@ -253,6 +265,7 @@ class _BlindListenPageState extends State<BlindListenPage> {
         await widget.onRecord!(card, heard);
       } else {
         await _dao.recordBlindResult(card: card, heard: heard);
+        AppSignals.libraryUpdated();
       }
     } catch (_) {
       // 落库失败不阻断流程。
@@ -297,7 +310,24 @@ class _BlindListenPageState extends State<BlindListenPage> {
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-            : _cards.isEmpty
+            : _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _error!,
+                          style: text.bodyMedium?.copyWith(color: p.textSecondary),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: _load,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  )
+                : _cards.isEmpty
                 ? Center(
                     child: Text(
                       '暂无可盲测词条',
@@ -428,40 +458,27 @@ class _BlindListenPageState extends State<BlindListenPage> {
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(height: 12),
-                    Semantics(
-                      button: true,
-                      label: '重听发音',
-                      child: InkWell(
-                        key: const ValueKey('blind-replay-hidden'),
-                        onTap: _replay,
-                        customBorder: const CircleBorder(),
-                        child: Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            color: p.surfaceMuted,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: p.divider, width: 1),
-                          ),
-                          child: Icon(
-                            Icons.hearing_rounded,
-                            size: 34,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ),
+                    const SizedBox(height: 6),
+                    SonarPulseButton(
+                      key: const ValueKey('blind-replay-hidden'),
+                      active: _stage == _BlindStage.playing || _remainingSec > 0,
+                      progress: _pauseSec <= 0
+                          ? 0
+                          : (_remainingSec / _pauseSec).clamp(0.0, 1.0),
+                      onTap: _replay,
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                     Text(
-                      _remainingSec > 0
-                          ? '停顿回忆中 · ${_remainingSec}s'
-                          : '点击下方揭晓答案',
+                      _stage == _BlindStage.playing
+                          ? '正在播音…'
+                          : (_remainingSec > 0
+                              ? '停顿回忆中 · ${_remainingSec}s'
+                              : '点击下方揭晓答案'),
                       key: const ValueKey('blind-status'),
                       style: AppTheme.numeric(text.bodyMedium)
                           .copyWith(color: p.textSecondary),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 6),
                   ],
                 ),
         ),
@@ -539,6 +556,16 @@ class _BlindListenPageState extends State<BlindListenPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('本轮盲测结束', style: text.titleLarge),
+              const SizedBox(height: 14),
+              Center(
+                child: ScoreRevealRing(
+                  percent: (_heardCount + _missedCount) == 0
+                      ? 0
+                      : (_heardCount * 100 / (_heardCount + _missedCount)).round(),
+                  label: '本轮听出率',
+                  size: 176,
+                ),
+              ),
               const SizedBox(height: 14),
               Row(
                 children: [

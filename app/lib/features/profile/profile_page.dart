@@ -13,10 +13,10 @@ import '../../data/dao/settings_dao.dart';
 import '../stats/stats_page.dart';
 import 'settings_page.dart';
 
-/// 版本行文案（跟 pubspec 0.15.0+32 → arm64 2032 对齐）。
+/// 版本行文案（跟 pubspec 0.15.1+33 → arm64 2033 对齐）。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.15.0 (2032)';
+  const base = '0.15.1 (2033)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }
@@ -377,7 +377,16 @@ class _Tile extends StatelessWidget {
                 Icon(icon, size: 18, color: p.textSecondary),
                 const SizedBox(width: 12),
                 Expanded(child: Text(title, style: text.bodyMedium)),
-                Text(value, style: text.labelSmall?.copyWith(color: p.textTertiary)),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: text.labelSmall?.copyWith(color: p.textTertiary),
+                  ),
+                ),
                 if (onTap != null) ...[
                   const SizedBox(width: 4),
                   Icon(Icons.chevron_right_rounded,

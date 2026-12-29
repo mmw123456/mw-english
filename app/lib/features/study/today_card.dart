@@ -110,11 +110,9 @@ class TodayCard extends StatelessWidget {
           const SizedBox(height: 20),
           Row(
             children: [
-              _Metric(label: '新词', value: '$done'),
-              const SizedBox(width: 28),
-              _Metric(label: '待复习', value: '${stats.dueReview}'),
-              const SizedBox(width: 28),
-              _Metric(label: '答错', value: '${stats.wrongToday}'),
+              Expanded(child: Center(child: _Metric(label: '新词', value: '$done'))),
+              Expanded(child: Center(child: _Metric(label: '待复习', value: '${stats.dueReview}'))),
+              Expanded(child: Center(child: _Metric(label: '答错', value: '${stats.wrongToday}'))),
             ],
           ),
         ],

@@ -123,7 +123,7 @@ class SettingsDao {
     final db = await AppDatabase.open();
     final c = clampQueueQuota(core);
     final f = clampQueueQuota(fav);
-    final sum = (c + f).clamp(AppDefaults.minDailyNewWords, AppDefaults.maxDailyNewWords);
+    final sum = (c + f).clamp(0, AppDefaults.maxDailyNewWords);
     await db.transaction((txn) async {
       await txn.insert(
         'settings',
@@ -182,19 +182,29 @@ class SettingsDao {
     return raw == null || raw < 0 ? 0 : raw;
   }
 
-  /// 累加当日学习秒数，返回累加后的总秒数。
+  /// 原子累加当日学习秒数（单事务防定时器与 dispose 并发丢秒），返回累加后的总秒数。
   Future<int> addStudySeconds(int deltaSeconds, {DateTime? now}) async {
     if (deltaSeconds <= 0) return dailyStudySeconds(now: now);
     final key = studySecondsKey(now);
     final db = await AppDatabase.open();
-    final current = await dailyStudySeconds(now: now);
-    final next = current + deltaSeconds;
-    await db.insert(
-      'settings',
-      {'key': key, 'value': '$next'},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-    return next;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'settings',
+        columns: ['value'],
+        where: 'key = ?',
+        whereArgs: [key],
+        limit: 1,
+      );
+      final raw = rows.isEmpty ? null : int.tryParse((rows.first['value'] as String?) ?? '');
+      final current = raw == null || raw < 0 ? 0 : raw;
+      final next = current + deltaSeconds;
+      await txn.insert(
+        'settings',
+        {'key': key, 'value': '$next'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      return next;
+    });
   }
 
   /// 词库里有多少条自加词。

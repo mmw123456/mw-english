@@ -221,7 +221,7 @@ class _MonthRuler extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = AppColors.of(context);
     return SizedBox(
-      height: 14,
+      height: 18,
       child: Stack(
         clipBehavior: Clip.none,
         children: [

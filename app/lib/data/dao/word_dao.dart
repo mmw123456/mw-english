@@ -48,10 +48,17 @@ class WordDao {
 
   static bool _isChinese(String q) => _cjk.hasMatch(q);
 
+  /// 转义 SQLite LIKE 通配符，配合 `ESCAPE '\'` 使用。
+  static String escapeLike(String q) => q
+      .replaceAll(r'\', r'\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+
   /// 在我的词表里查：英文按单词前缀，中文按释义包含（v0.6.7）。
   Future<List<WordEntry>> searchMyWords(String query, {int limit = 60}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
+    final esc = escapeLike(q);
     final db = await AppDatabase.open();
 
     if (_isChinese(q)) {
@@ -59,11 +66,11 @@ class WordDao {
       final rows = await db.rawQuery(
         '''
         SELECT * FROM my_words
-        WHERE meaning_pdf LIKE ?1 OR meaning_ecdict LIKE ?1
+        WHERE meaning_pdf LIKE ?1 ESCAPE '\\' OR meaning_ecdict LIKE ?1 ESCAPE '\\'
         ORDER BY no ASC
         LIMIT ?2
         ''',
-        ['%$q%', limit],
+        ['%$esc%', limit],
       );
       return rows.map(WordEntry.fromRow).toList();
     }
@@ -71,13 +78,13 @@ class WordDao {
     final rows = await db.rawQuery(
       '''
       SELECT * FROM my_words
-      WHERE word_key LIKE ?1
+      WHERE word_key LIKE ?1 ESCAPE '\\'
       ORDER BY CASE WHEN word_key = ?2 THEN 0
-                    WHEN word_key LIKE ?3 THEN 1
+                    WHEN word_key LIKE ?3 ESCAPE '\\' THEN 1
                     ELSE 2 END, no ASC
       LIMIT ?4
       ''',
-      ['$q%', q, '$q%', limit],
+      ['$esc%', q, '$esc%', limit],
     );
     return rows.map(WordEntry.fromRow).toList();
   }
@@ -86,18 +93,19 @@ class WordDao {
   Future<List<DictEntry>> searchDictionary(String query, {int limit = 40}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
+    final esc = escapeLike(q);
     final db = await AppDatabase.open();
 
     if (_isChinese(q)) {
       final rows = await db.rawQuery(
         '''
         SELECT * FROM words
-        WHERE translation LIKE ?1
+        WHERE translation LIKE ?1 ESCAPE '\\'
         ORDER BY CASE WHEN frq = 0 THEN 999999 ELSE frq END ASC,
                  word ASC
         LIMIT ?2
         ''',
-        ['%$q%', limit],
+        ['%$esc%', limit],
       );
       return rows.map(DictEntry.fromRow).toList();
     }
@@ -105,24 +113,24 @@ class WordDao {
     final rows = await db.rawQuery(
       '''
       SELECT * FROM words
-      WHERE word LIKE ?1
-      ORDER BY CASE WHEN word = ?2 THEN 0
-                    WHEN word LIKE ?3 THEN 1
+      WHERE word LIKE ?1 ESCAPE '\\'
+      ORDER BY CASE WHEN LOWER(word) = ?2 THEN 0
+                    WHEN word LIKE ?3 ESCAPE '\\' THEN 1
                     ELSE 2 END,
                CASE WHEN frq = 0 THEN 999999 ELSE frq END ASC
       LIMIT ?4
       ''',
-      ['$q%', q, '$q%', limit],
+      ['$esc%', q, '$esc%', limit],
     );
     return rows.map(DictEntry.fromRow).toList();
   }
 
-  /// 精确查一个词，用于学习卡片顶部查词。
+  /// 精确查一个词，用于学习卡片顶部查词（大小写不敏感，覆盖 895 个全大写词典词）。
   Future<DictEntry?> lookup(String word) async {
     final db = await AppDatabase.open();
     final rows = await db.query(
       'words',
-      where: 'word = ?',
+      where: 'LOWER(word) = ?',
       whereArgs: [word.trim().toLowerCase()],
       limit: 1,
     );
@@ -148,7 +156,7 @@ class WordDao {
              COALESCE(w.collins, 0) AS collins,
              COALESCE(w.frq, 0) AS frq
       FROM user_added_words u
-      LEFT JOIN words w ON w.word = u.word_key
+      LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
       ORDER BY u.added_at DESC
       LIMIT ?
       ''',
@@ -161,6 +169,7 @@ class WordDao {
   Future<List<DictEntry>> searchAddedWords(String query, {int limit = 20}) async {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
+    final esc = escapeLike(q);
     final db = await AppDatabase.open();
 
     if (_isChinese(q)) {
@@ -174,12 +183,12 @@ class WordDao {
                COALESCE(w.collins, 0) AS collins,
                COALESCE(w.frq, 0) AS frq
         FROM user_added_words u
-        LEFT JOIN words w ON w.word = u.word_key
-        WHERE $_addedMeaningExpr LIKE ?1
+        LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
+        WHERE $_addedMeaningExpr LIKE ?1 ESCAPE '\\'
         ORDER BY u.added_at DESC
         LIMIT ?2
         ''',
-        ['%$q%', limit],
+        ['%$esc%', limit],
       );
       return rows.map(DictEntry.fromRow).toList();
     }
@@ -194,14 +203,14 @@ class WordDao {
              COALESCE(w.collins, 0) AS collins,
              COALESCE(w.frq, 0) AS frq
       FROM user_added_words u
-      LEFT JOIN words w ON w.word = u.word_key
-      WHERE u.word_key LIKE ?1
+      LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
+      WHERE u.word_key LIKE ?1 ESCAPE '\\'
       ORDER BY CASE WHEN u.word_key = ?2 THEN 0
-                    WHEN u.word_key LIKE ?3 THEN 1
+                    WHEN u.word_key LIKE ?3 ESCAPE '\\' THEN 1
                     ELSE 2 END, u.added_at DESC
       LIMIT ?4
       ''',
-      ['$q%', q, '$q%', limit],
+      ['$esc%', q, '$esc%', limit],
     );
     return rows.map(DictEntry.fromRow).toList();
   }

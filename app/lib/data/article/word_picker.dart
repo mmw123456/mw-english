@@ -60,7 +60,30 @@ class SqlWordPool implements WordPool {
   @override
   Future<List<PoolWord>> load() async {
     final db = await AppDatabase.open();
-    return [...await _bookWords(db), ...await _addedWords(db)];
+    return [
+      ...await _bookWords(db),
+      ...await _tier1AWords(db),
+      ...await _addedWords(db),
+    ];
+  }
+
+  Future<List<PoolWord>> _tier1AWords(Database db) async {
+    final rows = await db.rawQuery('''
+      SELECT v.word_key                                     AS word_key,
+             v.tier_order                                   AS ord,
+             COALESCE(NULLIF(v.meaning, ''), w.translation, '') AS meaning,
+             COALESCE(r.killed, 0)                          AS killed,
+             COALESCE(r.box, 0)                             AS box,
+             COALESCE(r.streak, 0)                          AS streak
+      FROM vocab_book_word v
+      LEFT JOIN words w ON w.word = v.word_key COLLATE NOCASE
+      LEFT JOIN study_record r ON r.word_key = v.word_key
+      WHERE v.book_id = '${AppDatabase.ieltsCoreBookId}'
+        AND v.tier = '1A'
+        AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = v.word_key)
+      ORDER BY v.tier_order
+    ''');
+    return rows.map((r) => _row(r, fromBook: true)).toList();
   }
 
   Future<List<PoolWord>> _bookWords(Database db) async {
@@ -87,7 +110,7 @@ class SqlWordPool implements WordPool {
              COALESCE(r.box, 0)                             AS box,
              COALESCE(r.streak, 0)                          AS streak
       FROM user_added_words u
-      LEFT JOIN words w ON w.word = u.word_key
+      LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
       LEFT JOIN study_record r ON r.word_key = u.word_key
       ORDER BY u.added_at
     ''');

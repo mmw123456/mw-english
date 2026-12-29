@@ -25,8 +25,7 @@ class ExampleBank {
       _bank = parseExamplesAsset(raw);
       _loading = null;
     }).catchError((Object _) {
-      // 资源缺失不算错：详情页显示「暂无例句」。
-      _bank = const <String, List<WordExample>>{};
+      // 资源缺失或偶发异常不锁死空缓存，允许下次重试。
       _loading = null;
     });
   }

@@ -79,7 +79,7 @@ class _HomeShellState extends State<HomeShell> {
   ///
   /// 点当前页直接返回 —— 没有位移、没有落定，不该有反馈。
   void _select(int i) {
-    if (i == _index) return;
+    if (i == _index || !_pages.hasClients) return;
 
     // PageView 的 position 是 `_PagePosition extends
     // ScrollPositionWithSingleContext`（只有它才是 ScrollActivityDelegate）。
@@ -252,6 +252,9 @@ class _BottomBarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = AppColors.of(context);
+    final dur = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : _kTabTransition;
     // 选中 = 主文字色 + 更深 tint，未选中 = 次文字色（适配日间 A / 夜间 D）。
     final color = selected ? p.textPrimary : p.textSecondary;
 
@@ -267,7 +270,7 @@ class _BottomBarItem extends StatelessWidget {
         splashColor: Colors.transparent,
         highlightColor: Colors.transparent,
         child: AnimatedContainer(
-          duration: _kTabTransition,
+          duration: dur,
           decoration: BoxDecoration(
             color: selected
                 ? p.glassBase.withValues(alpha: p.glassSelectedAlpha)
@@ -280,7 +283,7 @@ class _BottomBarItem extends StatelessWidget {
               // 图标两态是两个字形，用 AnimatedSwitcher 交叉淡入（默认
               // FadeTransition），旧图标淡出的同时新图标淡入。
               AnimatedSwitcher(
-                duration: _kTabTransition,
+                duration: dur,
                 child: Icon(
                   selected ? spec.activeIcon : spec.icon,
                   key: ValueKey(selected),
@@ -293,7 +296,7 @@ class _BottomBarItem extends StatelessWidget {
               // AnimatedDefaultTextStyle：颜色跟着补间，字重不可补间但
               // 和颜色一起在同一时长里完成，看起来是渐变不是跳变。
               AnimatedDefaultTextStyle(
-                duration: _kTabTransition,
+                duration: dur,
                 style: TextStyle(
                   fontSize: 10.5,
                   height: 1,

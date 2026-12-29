@@ -5,6 +5,7 @@ import '../../app/app_signals.dart';
 import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../data/dao/settings_dao.dart';
 import '../../data/study/study_mode.dart';
 import 'deepseek_key_card.dart';
@@ -64,6 +65,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveDualQuota(int core, int fav) async {
+    final prevCore = _coreQuota;
+    final prevFav = _favQuota;
     setState(() {
       _coreQuota = core;
       _favQuota = fav;
@@ -71,7 +74,14 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await _settings.setDualQuota(core: core, fav: fav);
       AppSignals.settingsUpdated();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _coreQuota = prevCore;
+          _favQuota = prevFav;
+        });
+      }
+    }
   }
 
   Future<void> _saveInclude1B(bool value) async {
@@ -85,28 +95,38 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveTheme(ThemeMode mode) async {
+    final prev = _themeMode;
     setState(() => _themeMode = mode);
     AppSignals.setThemeMode(mode);
     try {
       await _settings.setThemeMode(mode);
       AppSignals.settingsUpdated();
-    } catch (_) {}
+    } catch (_) {
+      AppSignals.setThemeMode(prev);
+      if (mounted) setState(() => _themeMode = prev);
+    }
   }
 
   Future<void> _saveStudyMode(StudyMode mode) async {
+    final prev = _studyMode;
     setState(() => _studyMode = mode);
     try {
       await _settings.setStudyMode(mode);
       AppSignals.settingsUpdated();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _studyMode = prev);
+    }
   }
 
   Future<void> _saveBlindPause(int sec) async {
+    final prev = _blindPause;
     setState(() => _blindPause = sec);
     try {
       await _settings.setBlindPauseSeconds(sec);
       AppSignals.settingsUpdated();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _blindPause = prev);
+    }
   }
 
   Future<void> _saveMask(bool value) async {
@@ -236,9 +256,7 @@ class ThemeSwitchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
-    final isDark = mode == ThemeMode.dark;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -247,28 +265,21 @@ class ThemeSwitchCard extends StatelessWidget {
         children: [
           Text('外观主题', style: text.bodyMedium),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _SegOption(
-                  key: const ValueKey('theme-opt-light'),
-                  label: '日间 A · 纸墨',
-                  selected: !isDark,
-                  palette: p,
-                  onTap: () => onChanged(ThemeMode.light),
-                ),
+          SlidingSegmented<ThemeMode>(
+            items: const [
+              (
+                value: ThemeMode.light,
+                label: '日间 A · 纸墨',
+                key: ValueKey('theme-opt-light'),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _SegOption(
-                  key: const ValueKey('theme-opt-dark'),
-                  label: '夜间 D · 暗墨',
-                  selected: isDark,
-                  palette: p,
-                  onTap: () => onChanged(ThemeMode.dark),
-                ),
+              (
+                value: ThemeMode.dark,
+                label: '夜间 D · 暗墨',
+                key: ValueKey('theme-opt-dark'),
               ),
             ],
+            selected: mode == ThemeMode.dark ? ThemeMode.dark : ThemeMode.light,
+            onChanged: onChanged,
           ),
         ],
       ),
@@ -287,7 +298,6 @@ class _StudyModeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppColors.of(context);
     final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -296,78 +306,23 @@ class _StudyModeRow extends StatelessWidget {
         children: [
           Text('默认学习模式', style: text.bodyMedium),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _SegOption(
-                  key: const ValueKey('mode-opt-recall'),
-                  label: '主动回忆',
-                  selected: mode == StudyMode.recall,
-                  palette: p,
-                  onTap: () => onChanged(StudyMode.recall),
-                ),
+          SlidingSegmented<StudyMode>(
+            items: const [
+              (
+                value: StudyMode.recall,
+                label: '主动回忆',
+                key: ValueKey('mode-opt-recall'),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _SegOption(
-                  key: const ValueKey('mode-opt-choice'),
-                  label: '四选一',
-                  selected: mode == StudyMode.choice,
-                  palette: p,
-                  onTap: () => onChanged(StudyMode.choice),
-                ),
+              (
+                value: StudyMode.choice,
+                label: '四选一',
+                key: ValueKey('mode-opt-choice'),
               ),
             ],
+            selected: mode,
+            onChanged: onChanged,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SegOption extends StatelessWidget {
-  const _SegOption({
-    required this.label,
-    required this.selected,
-    required this.palette,
-    required this.onTap,
-    super.key,
-  });
-
-  final String label;
-  final bool selected;
-  final AppPalette palette;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = selected
-        ? (palette.isDark ? palette.primaryBtnBg : palette.textPrimary)
-        : palette.surfaceMuted;
-    final fg = selected
-        ? (palette.isDark ? palette.primaryBtnFg : palette.background)
-        : palette.textSecondary;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 42),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: fg,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-              ),
-        ),
       ),
     );
   }
@@ -395,8 +350,8 @@ class _DualQuotaCardState extends State<_DualQuotaCard> {
   @override
   void didUpdateWidget(covariant _DualQuotaCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _core = widget.coreQuota;
-    _fav = widget.favQuota;
+    if (oldWidget.coreQuota != widget.coreQuota) _core = widget.coreQuota;
+    if (oldWidget.favQuota != widget.favQuota) _fav = widget.favQuota;
   }
 
   @override
@@ -446,7 +401,9 @@ class _DualQuotaCardState extends State<_DualQuotaCard> {
             onChangeEnd: (v) => widget.onChanged(_core, v.round()),
           ),
           Text(
-            '合计 ${_core + _fav} 词/天（默认 14 + 6 = 20）',
+            (_core + _fav) > AppDefaults.maxDailyNewWords
+                ? '合计 ${_core + _fav} 词/天（实际按上限 ${AppDefaults.maxDailyNewWords} 词生效）'
+                : '合计 ${_core + _fav} 词/天（默认 14 + 6 = 20，0 为纯复习日）',
             style: text.labelSmall?.copyWith(color: p.textTertiary),
           ),
         ],

@@ -119,22 +119,31 @@ class ImportDao {
   }) async {
     final db = await AppDatabase.open();
     final at = now ?? DateTime.now();
-    final keys = candidates.map((c) => c.word).toList();
-    final existing = await _existingKeys(db, keys);
-    final fresh = candidates.where((c) => !existing.contains(c.word)).toList();
-    final skippedExisting = candidates.length - fresh.length;
+    // 输入先按归一化 word 去重，保留首条。
+    final deduped = <ImportCandidate>[];
+    final seenInput = <String>{};
+    for (final c in candidates) {
+      if (seenInput.add(c.word)) deduped.add(c);
+    }
+    final inputDup = candidates.length - deduped.length;
 
     return db.transaction((txn) async {
+      final keys = deduped.map((c) => c.word).toList();
+      final existing = await _existingKeys(txn, keys);
+      final fresh = deduped.where((c) => !existing.contains(c.word)).toList();
+      final skippedExisting = inputDup + (deduped.length - fresh.length);
+
       final batchId = await txn.insert('import_batch', {
         'file_name': fileName,
         'imported_at': at.millisecondsSinceEpoch,
-        'word_count': fresh.length,
+        'word_count': 0,
         'skipped': skipped + skippedExisting,
       });
 
       final base = at.millisecondsSinceEpoch;
+      var inserted = 0;
       for (var i = 0; i < fresh.length; i++) {
-        await txn.insert(
+        final rowId = await txn.insert(
           'user_added_words',
           {
             'word_key': fresh[i].word,
@@ -144,11 +153,22 @@ class ImportDao {
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
+        if (rowId > 0) inserted++;
       }
 
+      await txn.update(
+        'import_batch',
+        {
+          'word_count': inserted,
+          'skipped': skipped + (candidates.length - inserted),
+        },
+        where: 'id = ?',
+        whereArgs: [batchId],
+      );
+
       return ImportCommitResult(
-        inserted: fresh.length,
-        skippedExisting: skippedExisting,
+        inserted: inserted,
+        skippedExisting: candidates.length - inserted,
         batchId: batchId,
       );
     });

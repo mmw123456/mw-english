@@ -41,8 +41,25 @@ class _ArticlePageState extends State<ArticlePage> {
   /// 去掉 `**` 的纯文本，双击时按它取词。
   late final String _plain = widget.article.body.replaceAll('**', '');
 
-  /// 正文的富文本。缓存在 initState，重建时不用重新扫一遍正则。
-  late final TextSpan _span = _buildSpan();
+  /// 正文的富文本按 (主题文字色, 字号) 缓存，切日/夜主题后自动重建避免黑字隐身。
+  TextSpan? _cachedSpan;
+  Color? _cachedSpanColor;
+  double? _cachedSpanSize;
+
+  TextSpan _currentSpan(BuildContext context) {
+    final baseStyle = Theme.of(context).textTheme.bodyLarge;
+    final color = AppColors.of(context).textPrimary;
+    final size = baseStyle?.fontSize ?? 16.5;
+    if (_cachedSpan != null &&
+        _cachedSpanColor == color &&
+        _cachedSpanSize == size) {
+      return _cachedSpan!;
+    }
+    _cachedSpanColor = color;
+    _cachedSpanSize = size;
+    _cachedSpan = _buildSpan(color);
+    return _cachedSpan!;
+  }
 
   bool _busy = false;
 
@@ -62,10 +79,10 @@ class _ArticlePageState extends State<ArticlePage> {
     super.dispose();
   }
 
-  TextSpan _buildSpan() {
+  TextSpan _buildSpan(Color textColor) {
     final style = (Theme.of(context).textTheme.bodyLarge ??
             const TextStyle(fontSize: 16))
-        .copyWith(color: AppColors.of(context).textPrimary, height: 1.95, fontSize: 16.5);
+        .copyWith(color: textColor, height: 1.95, fontSize: 16.5);
     final bold = style.copyWith(fontWeight: FontWeight.w700);
 
     final body = widget.article.body;
@@ -90,7 +107,7 @@ class _ArticlePageState extends State<ArticlePage> {
   /// 就会偏一个词 —— 所以这里的 style 与 `_buildSpan` 必须同源。
   void _handleDoubleTap(Offset local, double maxWidth) {
     final painter = TextPainter(
-      text: _span,
+      text: _currentSpan(context),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: null,
@@ -186,7 +203,7 @@ class _ArticlePageState extends State<ArticlePage> {
                         child: RichText(
                           textScaler: MediaQuery.textScalerOf(context),
                           textDirection: Directionality.of(context),
-                          text: _span,
+                          text: _currentSpan(context),
                         ),
                       );
                     },

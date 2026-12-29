@@ -214,7 +214,10 @@ class GlassRefraction {
     }
 
     return _loading ??= (loader ?? ui.FragmentProgram.fromAsset)(asset)
-        .then<ui.FragmentProgram?>((p) => p)
+        .then<ui.FragmentProgram?>((p) {
+          _program = p;
+          return p;
+        })
         .catchError((Object _) {
       _failed = true;
       return null;
@@ -842,14 +845,22 @@ class _GlassSurfaceState extends State<GlassSurface> {
     // 黑，以前 5% tint 挡住了看不出，降到 2% 之后整块玻璃变成灰板
     // （实测纸 243 → 195）。所以自己画：先把画布裁成「外框减去圆角矩形」，
     // 再画带 maskFilter 的模糊圆角矩形 —— 内部一个像素都不碰。
-    return CustomPaint(
-      painter: _GlassShadowPainter(
-        radius: widget.radius,
-        shadows: widget.shadow,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(widget.radius),
-        child: glass,
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        if (_loadStarted && GlassRefraction.program != null) _scheduleSync();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: CustomPaint(
+          painter: _GlassShadowPainter(
+            radius: widget.radius,
+            shadows: widget.shadow,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(widget.radius),
+            child: glass,
+          ),
+        ),
       ),
     );
   }

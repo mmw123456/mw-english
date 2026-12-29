@@ -5,7 +5,7 @@ import 'liquid_glass.dart';
 /// A+D 双色语义调色板（v0.15.0）。
 ///
 /// - **日间 A（纸墨液态玻璃，默认）**：底 `#F3F2EE` / 卡 `#FAF9F5` / 墨 `#0B0C10`
-///   （18.55:1）/ 次墨 70%（7.28:1）/ 进度橙 `#E8490F`（主按钮 12% 橙 tint 玻璃 + 墨字 4.85:1，禁橙底白字）。
+///   （18.55:1）/ 次墨 70%（7.28:1）/ 进度橙 `#E8490F`（主按钮 12% 橙 tint 玻璃 + 墨字 15.05:1，禁橙底白字）。
 /// - **夜间 D（静谧暗墨专注）**：底 `#0F1115` / 卡 `#181B22` / 纸白 `#ECEAE4`
 ///   （14.32:1）/ 次字 `#A8ADB8`（7.66:1）/ 琥珀橙 `#FF7847`（主按钮深墨字 `#0F1115` 7.23:1，禁白字 2.62:1）。
 ///
@@ -107,7 +107,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     primaryBtnBorder: Color(0x57E8490F),
     heatmapEmpty: AppColors.heatmapEmpty,
     heatmapTodayBorder: AppColors.heatmapTodayBorder,
-    wrongPink: LiquidGlass.wrongPink,
+    // 提升日间错误色对比度至 WCAG AA (>5.5:1，原 #FF2E7E 仅 3.35:1)
+    wrongPink: Color(0xFFC91C60),
     glassBase: Colors.white,
     glassRim: Colors.white,
     glassTintAlpha: LiquidGlass.tint,
@@ -164,12 +165,86 @@ class AppPalette extends ThemeExtension<AppPalette> {
   );
 
   @override
-  AppPalette copyWith({bool? isDark}) => this;
+  AppPalette copyWith({bool? isDark, Color? wrongPink, Color? ringOrange}) =>
+      AppPalette(
+        isDark: isDark ?? this.isDark,
+        background: background,
+        surface: surface,
+        surfaceElevated: surfaceElevated,
+        surfaceMuted: surfaceMuted,
+        textPrimary: textPrimary,
+        textSecondary: textSecondary,
+        textTertiary: textTertiary,
+        textDisabled: textDisabled,
+        divider: divider,
+        starred: starred,
+        accentBlue: accentBlue,
+        ringOrange: ringOrange ?? this.ringOrange,
+        ringTrack: ringTrack,
+        primaryBtnBg: primaryBtnBg,
+        primaryBtnFg: primaryBtnFg,
+        primaryBtnBorder: primaryBtnBorder,
+        heatmapEmpty: heatmapEmpty,
+        heatmapTodayBorder: heatmapTodayBorder,
+        wrongPink: wrongPink ?? this.wrongPink,
+        glassBase: glassBase,
+        glassRim: glassRim,
+        glassTintAlpha: glassTintAlpha,
+        glassSelectedAlpha: glassSelectedAlpha,
+        rateAgainBg: rateAgainBg,
+        rateAgainBorder: rateAgainBorder,
+        rateHardBg: rateHardBg,
+        rateHardBorder: rateHardBorder,
+        rateGoodBg: rateGoodBg,
+        rateGoodBorder: rateGoodBorder,
+        rateEasyBg: rateEasyBg,
+        rateEasyBorder: rateEasyBorder,
+        confBg: confBg,
+        confFg: confFg,
+      );
 
   @override
   AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
     if (other is! AppPalette) return this;
-    return t < 0.5 ? this : other;
+    if (t <= 0) return this;
+    if (t >= 1) return other;
+    return AppPalette(
+      isDark: t < 0.5 ? isDark : other.isDark,
+      background: Color.lerp(background, other.background, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
+      surfaceMuted: Color.lerp(surfaceMuted, other.surfaceMuted, t)!,
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
+      textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,
+      textDisabled: Color.lerp(textDisabled, other.textDisabled, t)!,
+      divider: Color.lerp(divider, other.divider, t)!,
+      starred: Color.lerp(starred, other.starred, t)!,
+      accentBlue: Color.lerp(accentBlue, other.accentBlue, t)!,
+      ringOrange: Color.lerp(ringOrange, other.ringOrange, t)!,
+      ringTrack: Color.lerp(ringTrack, other.ringTrack, t)!,
+      primaryBtnBg: Color.lerp(primaryBtnBg, other.primaryBtnBg, t)!,
+      primaryBtnFg: Color.lerp(primaryBtnFg, other.primaryBtnFg, t)!,
+      primaryBtnBorder: Color.lerp(primaryBtnBorder, other.primaryBtnBorder, t)!,
+      heatmapEmpty: Color.lerp(heatmapEmpty, other.heatmapEmpty, t)!,
+      heatmapTodayBorder: Color.lerp(heatmapTodayBorder, other.heatmapTodayBorder, t)!,
+      wrongPink: Color.lerp(wrongPink, other.wrongPink, t)!,
+      glassBase: Color.lerp(glassBase, other.glassBase, t)!,
+      glassRim: Color.lerp(glassRim, other.glassRim, t)!,
+      glassTintAlpha: glassTintAlpha + (other.glassTintAlpha - glassTintAlpha) * t,
+      glassSelectedAlpha:
+          glassSelectedAlpha + (other.glassSelectedAlpha - glassSelectedAlpha) * t,
+      rateAgainBg: Color.lerp(rateAgainBg, other.rateAgainBg, t)!,
+      rateAgainBorder: Color.lerp(rateAgainBorder, other.rateAgainBorder, t)!,
+      rateHardBg: Color.lerp(rateHardBg, other.rateHardBg, t)!,
+      rateHardBorder: Color.lerp(rateHardBorder, other.rateHardBorder, t)!,
+      rateGoodBg: Color.lerp(rateGoodBg, other.rateGoodBg, t)!,
+      rateGoodBorder: Color.lerp(rateGoodBorder, other.rateGoodBorder, t)!,
+      rateEasyBg: Color.lerp(rateEasyBg, other.rateEasyBg, t)!,
+      rateEasyBorder: Color.lerp(rateEasyBorder, other.rateEasyBorder, t)!,
+      confBg: Color.lerp(confBg, other.confBg, t)!,
+      confFg: Color.lerp(confFg, other.confFg, t)!,
+    );
   }
 }
 

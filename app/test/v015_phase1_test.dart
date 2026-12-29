@@ -171,6 +171,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('recall-reveal-btn')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
 
       // 反面：释义 + 易混 + 4 档自评
       expect(find.text('v. 保护；保存'), findsOneWidget);
@@ -544,6 +545,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(const ValueKey('recall-reveal-btn')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
       expect(tester.takeException(), isNull);
     });
   });

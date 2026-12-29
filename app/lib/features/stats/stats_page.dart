@@ -6,6 +6,7 @@ import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/theme/box_colors.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../data/dao/stats_dao.dart';
 import '../../data/stats/stats_snapshot.dart';
 
@@ -73,7 +74,22 @@ class _StatsPageState extends State<StatsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('学习统计')),
       body: _failed
-          ? const Center(child: Text('读不到统计数据'))
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('读不到统计数据'),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () {
+                      setState(() => _failed = false);
+                      _load();
+                    },
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            )
           : snap == null
               ? const Center(child: CircularProgressIndicator())
               : ListView(
@@ -413,18 +429,19 @@ class _TrendCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              _RangeButton(
-                days: 7,
-                selected: range == 7,
-                onTap: onRange,
+              SizedBox(
+                width: 118,
+                child: SlidingSegmented<int>(
+                  items: const [
+                    (value: 7, label: '7 天', key: ValueKey('stats-range-7')),
+                    (value: 30, label: '30 天', key: ValueKey('stats-range-30')),
+                  ],
+                  selected: range,
+                  minHeight: 30,
+                  onChanged: onRange,
+                ),
               ),
-              const SizedBox(width: 8),
-              _RangeButton(
-                days: 30,
-                selected: range == 30,
-                onTap: onRange,
-              ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -493,43 +510,6 @@ class _TrendCard extends StatelessWidget {
   }
 }
 
-class _RangeButton extends StatelessWidget {
-  const _RangeButton({
-    required this.days,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final int days;
-  final bool selected;
-  final ValueChanged<int> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = AppColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return InkWell(
-      key: ValueKey('stats-range-$days'),
-      onTap: () => onTap(days),
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? p.surfaceMuted : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          '$days 天',
-          style: text.labelSmall?.copyWith(
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-            color: selected ? p.textPrimary : p.textTertiary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Bar extends StatelessWidget {
   const _Bar({required this.slot, required this.maxCount});
 
@@ -552,13 +532,18 @@ class _Bar extends StatelessWidget {
 
     double h(int v) => StatsPage.chartHeight * (v / maxCount);
 
+    final revH = data.reviews <= 0 ? 0.0 : math.max(2.0, h(data.reviews));
+    final newH = data.newWords <= 0 ? 0.0 : math.max(2.0, h(data.newWords));
+    final totalH = revH + newH;
+    final scale = totalH > StatsPage.chartHeight ? StatsPage.chartHeight / totalH : 1.0;
+
     return Column(
       key: ValueKey('stats-bar-${slot.day}'),
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         if (data.reviews > 0)
           Container(
-            height: math.max(2, h(data.reviews)),
+            height: revH * scale,
             decoration: BoxDecoration(
               color: p.accentBlue.withValues(alpha: 0.35),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
@@ -566,7 +551,7 @@ class _Bar extends StatelessWidget {
           ),
         if (data.newWords > 0)
           Container(
-            height: math.max(2, h(data.newWords)),
+            height: newH * scale,
             decoration: BoxDecoration(
               color: p.accentBlue,
               borderRadius: BorderRadius.vertical(

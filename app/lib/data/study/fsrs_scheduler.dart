@@ -191,16 +191,29 @@ class FsrsScheduler {
     }
   }
 
-  /// 安全的 Map → Card（修复 `fsrs` 2.0.1 原生 `as double?` 遇 int 崩溃的隐患）。
+  /// 安全的 Map → Card（修复 `fsrs` 2.0.1 原生 `as double?` 遇 int 崩溃 + 损坏字段兜底）。
   static fsrs.Card cardFromMap(Map<String, dynamic> map) {
     final rawDue = map['due'] as String?;
     final rawLast = map['lastReview'] as String?;
+    final state = fsrs.State.fromValue((map['state'] as num).toInt());
+    final rawStab = (map['stability'] as num?)?.toDouble();
+    final rawDiff = (map['difficulty'] as num?)?.toDouble();
+    final stability = (rawStab != null && rawStab.isFinite && rawStab > 0)
+        ? rawStab
+        : (state == fsrs.State.review ? 1.0 : null);
+    final difficulty = (rawDiff != null && rawDiff.isFinite && rawDiff >= 1.0 && rawDiff <= 10.0)
+        ? rawDiff
+        : (state == fsrs.State.review ? 5.0 : null);
+    final rawStep = (map['step'] as num?)?.toInt();
+    final step = (state == fsrs.State.learning || state == fsrs.State.relearning)
+        ? (rawStep ?? 0)
+        : rawStep;
     return fsrs.Card(
       cardId: (map['cardId'] as num).toInt(),
-      state: fsrs.State.fromValue((map['state'] as num).toInt()),
-      step: (map['step'] as num?)?.toInt(),
-      stability: (map['stability'] as num?)?.toDouble(),
-      difficulty: (map['difficulty'] as num?)?.toDouble(),
+      state: state,
+      step: step,
+      stability: stability,
+      difficulty: difficulty,
       due: rawDue == null
           ? DateTime.now().toUtc()
           : ensureUtc(DateTime.parse(rawDue)),
@@ -327,7 +340,7 @@ class FsrsScheduler {
     final days = d.inDays;
     if (days < 30) return '$days天';
     if (days < 365) {
-      final months = (days / 30).round();
+      final months = math.min(11, math.max(1, (days / 30).round()));
       return '$months月';
     }
     final years = days / 365;

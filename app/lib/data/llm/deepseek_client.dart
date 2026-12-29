@@ -38,7 +38,7 @@ class DeepSeekClient implements ArticleLlm {
     Uri? endpoint,
     this.model = defaultModel,
     this.timeout = const Duration(seconds: 90),
-  }) : _http = httpClient ?? http.Client(),
+  }) : _externalClient = httpClient,
        _endpoint = endpoint ?? Uri.parse(defaultEndpoint);
 
   static const String defaultEndpoint =
@@ -51,7 +51,7 @@ class DeepSeekClient implements ArticleLlm {
   final String apiKey;
   final String model;
   final Duration timeout;
-  final http.Client _http;
+  final http.Client? _externalClient;
   final Uri _endpoint;
 
   @override
@@ -71,9 +71,11 @@ class DeepSeekClient implements ArticleLlm {
       'stream': false,
     });
 
+    final client = _externalClient ?? http.Client();
+    final ownsClient = _externalClient == null;
     http.Response resp;
     try {
-      resp = await _http
+      resp = await client
           .post(
             _endpoint,
             headers: {
@@ -94,6 +96,8 @@ class DeepSeekClient implements ArticleLlm {
       throw const LlmException('网络请求失败。检查网络后再点生成。', retryable: true);
     } catch (_) {
       throw const LlmException('网络出问题了。检查网络后再点生成。', retryable: true);
+    } finally {
+      if (ownsClient) client.close();
     }
 
     if (resp.statusCode != 200) {

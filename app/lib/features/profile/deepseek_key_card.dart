@@ -40,14 +40,27 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
     super.dispose();
   }
 
+  String? _loadError;
+
   Future<void> _load() async {
-    final key = await _store.readKey();
-    if (!mounted) return;
-    setState(() {
-      _savedKey = key;
-      _loading = false;
-      _editing = key == null;
-    });
+    try {
+      final key = await _store.readKey();
+      if (!mounted) return;
+      setState(() {
+        _savedKey = key;
+        _loadError = null;
+        _loading = false;
+        _editing = key == null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _savedKey = null;
+        _loadError = '安全存储读取异常，可重新填入 Key 或稍后重试。';
+        _loading = false;
+        _editing = true;
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -81,10 +94,13 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
       if (!mounted) return;
       setState(() {
         _savedKey = null;
+        _loadError = null;
         _editing = true;
         _controller.clear();
       });
       _snack(context, 'Key 已清除，生成文章要重新填。');
+    } catch (_) {
+      if (mounted) _snack(context, 'Key 清除失败，稍后再试。');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -113,6 +129,13 @@ class _DeepSeekKeyCardState extends State<DeepSeekKeyCard> {
           style: text.bodySmall?.copyWith(color: p.textSecondary, height: 1.6),
         ),
         const SizedBox(height: 12),
+        if (_loadError != null) ...[
+          Text(
+            _loadError!,
+            style: text.bodySmall?.copyWith(color: p.wrongPink),
+          ),
+          const SizedBox(height: 8),
+        ],
         if (_loading)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),

@@ -68,7 +68,7 @@ class _ProgressRingState extends State<ProgressRing>
 
     final from = _clamp(_controller.value);
     final to = _clamp(widget.value);
-    if ((to - from).abs() < 0.0001) {
+    if ((to - from).abs() < 0.0001 || MediaQuery.disableAnimationsOf(context)) {
       _controller.value = to;
       return;
     }

@@ -7,6 +7,7 @@ import '../../app/shell/shell_padding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_theme.dart';
 import '../../app/widgets/box_badge.dart';
+import '../../app/widgets/motion_kit.dart';
 import '../../app/widgets/search_capsule.dart';
 import '../../data/dao/detail_dao.dart';
 import '../../data/dao/settings_dao.dart';
@@ -101,7 +102,12 @@ class _WordsPageState extends State<WordsPage>
   @override
   bool get wantKeepAlive => true;
 
+  int _loadSeq = 0;
+  int _filterSeq = 0;
+  int _searchSeq = 0;
+
   Future<void> _loadBase() async {
+    final seq = ++_loadSeq;
     try {
       final counts = await Future.wait([
         _dao.countMyWords(),
@@ -129,7 +135,7 @@ class _WordsPageState extends State<WordsPage>
           filtered = await _bookDao.loadByFilter(_filter);
         } catch (_) {}
       }
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _myCount = counts[0];
         _dictCount = counts[1];
@@ -146,7 +152,7 @@ class _WordsPageState extends State<WordsPage>
         if (_order == _OrderMode.random) _shuffled = _shuffle(words);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = e is DatabaseUnavailable ? '词库打不开' : '词库读取失败';
         _loading = false;
@@ -156,6 +162,7 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _selectFilter(String f) async {
     if (_filter == f) return;
+    final seq = ++_filterSeq;
     setState(() => _filter = f);
     if (f == 'all') {
       setState(() => _filteredRows = const []);
@@ -163,10 +170,10 @@ class _WordsPageState extends State<WordsPage>
     }
     try {
       final rows = await _bookDao.loadByFilter(f);
-      if (!mounted) return;
+      if (!mounted || seq != _filterSeq) return;
       setState(() => _filteredRows = rows);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _filterSeq) return;
       setState(() => _filteredRows = const []);
     }
   }
@@ -190,7 +197,15 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _toggleMask() async {
     final next = !_masked;
-    await _settings.setMaskChinese(next);
+    try {
+      await _settings.setMaskChinese(next);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('切换遮盖失败，稍后再试')),
+      );
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _masked = next;
@@ -204,6 +219,7 @@ class _WordsPageState extends State<WordsPage>
 
   void _onQueryChanged(String raw) {
     _debounce?.cancel();
+    _searchSeq++;
     final q = raw.trim();
     if (q.isEmpty) {
       setState(() {
@@ -219,9 +235,10 @@ class _WordsPageState extends State<WordsPage>
   }
 
   Future<void> _runSearch(String q) async {
+    final seq = ++_searchSeq;
     try {
       final hits = await _lookup.search(q);
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _query = q;
         _searching = true;
@@ -230,7 +247,7 @@ class _WordsPageState extends State<WordsPage>
         _hitAdded = hits.added;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _query = q;
         _searching = true;
@@ -243,7 +260,7 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _openImport() async {
     final imported = await Navigator.of(context).push<int>(
-      MaterialPageRoute<int>(builder: (_) => const ImportPage()),
+      SmoothPageRoute<int>(builder: (_) => const ImportPage()),
     );
     if (!mounted || imported == null) return;
     _loadBase();
@@ -257,7 +274,7 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _openQuickScreen() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const QuickScreenPage()),
+      SmoothPageRoute<void>(builder: (_) => const QuickScreenPage()),
     );
     if (!mounted) return;
     _loadBase();
@@ -265,7 +282,7 @@ class _WordsPageState extends State<WordsPage>
 
   Future<void> _openDetail(String wordKey, {String? displayWord}) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SmoothPageRoute<void>(
         builder: (_) => WordDetailPage(wordKey: wordKey, displayWord: displayWord),
       ),
     );
@@ -275,7 +292,17 @@ class _WordsPageState extends State<WordsPage>
   }
 
   Future<void> _removeAdded(String wordKey, String word) async {
-    await _detailDao.removeFromMyList(wordKey);
+    try {
+      await _detailDao.removeFromMyList(wordKey);
+      AppSignals.libraryUpdated();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('移除失败，稍后再试')),
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已移除 $word'), duration: const Duration(seconds: 2)),
@@ -358,6 +385,7 @@ class _WordsPageState extends State<WordsPage>
   Future<void> _restoreKilled(KilledWord k) async {
     try {
       await _studyDao.restore(k.wordKey);
+      AppSignals.libraryUpdated();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -849,9 +877,14 @@ class WordRow extends StatelessWidget {
                       ),
                       if (entry.phonetic.isNotEmpty) ...[
                         const SizedBox(width: 8),
-                        Text(
-                          '/${entry.phonetic}/',
-                          style: text.labelSmall?.copyWith(color: p.textTertiary),
+                        Flexible(
+                          child: Text(
+                            '/${entry.phonetic}/',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                text.labelSmall?.copyWith(color: p.textTertiary),
+                          ),
                         ),
                       ],
                     ],
@@ -1012,9 +1045,14 @@ class KilledRow extends StatelessWidget {
                     ),
                     if (entry.phonetic.isNotEmpty) ...[
                       const SizedBox(width: 8),
-                      Text(
-                        '/${entry.phonetic}/',
-                        style: text.labelSmall?.copyWith(color: p.textTertiary),
+                      Flexible(
+                        child: Text(
+                          '/${entry.phonetic}/',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              text.labelSmall?.copyWith(color: p.textTertiary),
+                        ),
                       ),
                     ],
                     if (entry.isAdded) ...[
@@ -1107,9 +1145,13 @@ class _DictRow extends StatelessWidget {
                 ),
                 if (entry.phonetic.isNotEmpty) ...[
                   const SizedBox(width: 8),
-                  Text(
-                    '/${entry.phonetic}/',
-                    style: text.labelSmall?.copyWith(color: p.textTertiary),
+                  Flexible(
+                    child: Text(
+                      '/${entry.phonetic}/',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall?.copyWith(color: p.textTertiary),
+                    ),
                   ),
                 ],
               ],

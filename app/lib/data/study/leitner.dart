@@ -175,8 +175,9 @@ class Leitner {
     final gap = _dayDiff(lastStudyAt, n);
     if (gap >= AppDefaults.lapseSpreadQuotaDays) {
       final spread = (base / gap).floor();
+      final minSpread = base < 3 ? base : 3;
       return DailyQuota(
-        newWords: spread.clamp(3, base),
+        newWords: spread.clamp(minSpread, base),
         reviewCap: reviewCap,
         gapDays: gap,
         reduced: true,
@@ -193,10 +194,10 @@ class Leitner {
     return DailyQuota(newWords: base, reviewCap: reviewCap, gapDays: gap);
   }
 
-  /// 两个时间相差几个自然日（按日历天算，不按 24 小时）。
+  /// 两个时间相差几个自然日（用 UTC 日历天求差，规避 DST 23h/25h 偏移）。
   static int _dayDiff(DateTime from, DateTime to) {
-    final a = DateTime(from.year, from.month, from.day);
-    final b = DateTime(to.year, to.month, to.day);
+    final a = DateTime.utc(from.year, from.month, from.day);
+    final b = DateTime.utc(to.year, to.month, to.day);
     return b.difference(a).inDays;
   }
 }

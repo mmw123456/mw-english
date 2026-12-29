@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fsrs/fsrs.dart' as fsrs;
-import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, Database, Sqflite;
+import 'package:sqflite/sqflite.dart'
+    show ConflictAlgorithm, Database, DatabaseExecutor, Sqflite;
 
 import '../../app/app_defaults.dart';
 import '../db/app_database.dart';
@@ -81,13 +82,14 @@ class StudyDao {
   static ({int from, int to}) todayRange([DateTime? now]) {
     final n = now ?? DateTime.now();
     final from = DateTime(n.year, n.month, n.day);
+    final to = DateTime(n.year, n.month, n.day + 1);
     return (
       from: from.millisecondsSinceEpoch,
-      to: from.add(const Duration(days: 1)).millisecondsSinceEpoch,
+      to: to.millisecondsSinceEpoch,
     );
   }
 
-  /// 学习池 SQL（820 ∪ 自加词 ∪ 雅思核心 Tier 1A）。
+  /// 默认学习池 SQL（820 ∪ 自加词 ∪ 雅思核心 Tier 1A）。
   static const String activePoolSql = '''
     SELECT word_key FROM my_words
     UNION
@@ -95,6 +97,18 @@ class StudyDao {
     UNION
     SELECT word_key FROM vocab_book_word WHERE book_id = '${AppDatabase.ieltsCoreBookId}' AND tier = '1A'
   ''';
+
+  /// 按 `includeTier1B` 开关动态返回学习池 SQL（首页/统计/已斩统一口径）。
+  static String activePoolSqlFor({required bool include1B}) {
+    final tierClause = include1B ? "tier IN ('1A', '1B')" : "tier = '1A'";
+    return '''
+    SELECT word_key FROM my_words
+    UNION
+    SELECT word_key FROM user_added_words
+    UNION
+    SELECT word_key FROM vocab_book_word WHERE book_id = '${AppDatabase.ieltsCoreBookId}' AND $tierClause
+  ''';
+  }
 
   Future<TodayStats> todayStats() async {
     final db = await AppDatabase.open();
@@ -170,26 +184,32 @@ class StudyDao {
     };
   }
 
-  /// 每个档位的词数（0–6 七档）。
+  /// 每个档位的词数（0–6 七档，单事务快照保证与池总数/已斩一致）。
   Future<Map<int, int>> boxCounts() async {
     final db = await AppDatabase.open();
-    final total = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM ($activePoolSql)'),
-        ) ??
-        0;
-    final rows = await db.rawQuery(
-      'SELECT r.box, COUNT(*) AS c FROM ($activePoolSql) p '
-      'JOIN study_record r ON r.word_key = p.word_key '
-      'WHERE r.started = 1 AND r.killed = 0 AND r.box > 0 GROUP BY r.box',
-    );
-    final boxes = <int, int>{
-      for (final r in rows) (r['box'] as int): (r['c'] as int?) ?? 0,
-    };
-    return bandCountsFrom(
-      total: total,
-      boxes: boxes,
-      killed: await _killedCount(db),
-    );
+    final include1B = await const SettingsDao().includeTier1B();
+    final poolSql = activePoolSqlFor(include1B: include1B);
+    return db.transaction((txn) async {
+      final total = Sqflite.firstIntValue(
+            await txn.rawQuery('SELECT COUNT(*) FROM ($poolSql)'),
+          ) ??
+          0;
+      final rows = await txn.rawQuery(
+        'SELECT r.box, COUNT(*) AS c FROM ($poolSql) p '
+        'JOIN study_record r ON r.word_key = p.word_key '
+        'WHERE r.started = 1 AND r.killed = 0 AND r.box > 0 GROUP BY r.box',
+      );
+      final boxes = <int, int>{
+        for (final r in rows) (r['box'] as int): (r['c'] as int?) ?? 0,
+      };
+      final killed = Sqflite.firstIntValue(await txn.rawQuery(
+            'SELECT COUNT(*) FROM ($poolSql) p '
+            'JOIN study_record r ON r.word_key = p.word_key '
+            'WHERE r.killed = 1',
+          )) ??
+          0;
+      return bandCountsFrom(total: total, boxes: boxes, killed: killed);
+    });
   }
 
   @visibleForTesting
@@ -212,12 +232,14 @@ class StudyDao {
 
   Future<int> killedCount() async {
     final db = await AppDatabase.open();
-    return _killedCount(db);
+    final include1B = await const SettingsDao().includeTier1B();
+    return _killedCount(db, include1B: include1B);
   }
 
-  static Future<int> _killedCount(Database db) async {
+  static Future<int> _killedCount(Database db, {bool include1B = false}) async {
+    final poolSql = activePoolSqlFor(include1B: include1B);
     final rows = await db.rawQuery('''
-      SELECT COUNT(*) FROM ($activePoolSql) p
+      SELECT COUNT(*) FROM ($poolSql) p
       JOIN study_record r ON r.word_key = p.word_key
       WHERE r.killed = 1
     ''');
@@ -226,6 +248,8 @@ class StudyDao {
 
   Future<List<KilledWord>> killedWords() async {
     final db = await AppDatabase.open();
+    final include1B = await const SettingsDao().includeTier1B();
+    final poolSql = activePoolSqlFor(include1B: include1B);
     final rows = await db.rawQuery('''
       SELECT r.word_key,
              COALESCE(m.word, w.word, u.word_key, r.word_key) AS word,
@@ -235,14 +259,13 @@ class StudyDao {
              CASE WHEN m.word_key IS NULL THEN 0 ELSE 1 END AS in_book,
              CASE WHEN u.word_key IS NULL THEN 0 ELSE 1 END AS added,
              r.box
-      FROM study_record r
+      FROM ($poolSql) p
+      JOIN study_record r ON r.word_key = p.word_key
       LEFT JOIN my_words m ON m.word_key = r.word_key
       LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = r.word_key
       LEFT JOIN user_added_words u ON u.word_key = r.word_key
-      LEFT JOIN words w ON w.word = r.word_key
-      WHERE r.killed = 1 AND (
-        m.word_key IS NOT NULL OR u.word_key IS NOT NULL OR v.word_key IS NOT NULL
-      )
+      LEFT JOIN words w ON w.word = r.word_key COLLATE NOCASE
+      WHERE r.killed = 1
       ORDER BY r.word_key ASC
     ''', [AppDatabase.ieltsCoreBookId]);
     return rows
@@ -398,7 +421,7 @@ class StudyDao {
     if (baseQuota == null) {
       final dual = await settings.dualQuota();
       final base = (dual.core + dual.fav)
-          .clamp(AppDefaults.minDailyNewWords, AppDefaults.maxDailyNewWords);
+          .clamp(0, AppDefaults.maxDailyNewWords);
       baseQuota = Leitner.quota(
         lastStudyAt: await _lastStudyAt(db),
         now: n,
@@ -527,6 +550,7 @@ class StudyDao {
              COALESCE(m.word, w.word, r.word_key) AS word,
              COALESCE(NULLIF(m.phonetic, ''), NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
              COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), NULLIF(u.meaning, ''), '') AS meaning_pdf,
+             COALESCE(m.pdf_truncated, 0) AS pdf_truncated,
              COALESCE(NULLIF(m.meaning_ecdict, ''), NULLIF(v.meaning, ''), NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
              COALESCE(v.tier, '') AS tier,
              COALESCE(v.batch, '') AS batch,
@@ -539,7 +563,7 @@ class StudyDao {
       LEFT JOIN my_words m ON m.word_key = r.word_key
       LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = r.word_key
       LEFT JOIN user_added_words u ON u.word_key = r.word_key
-      LEFT JOIN words w ON w.word = r.word_key
+      LEFT JOIN words w ON w.word = r.word_key COLLATE NOCASE
       WHERE r.started = 1 AND r.killed = 0 AND r.due_at <= ?
         AND (r.box > 0 OR r.retest = 1 OR r.fsrs_state > 0)
         AND (m.word_key IS NOT NULL OR u.word_key IS NOT NULL OR v.word_key IS NOT NULL)
@@ -563,6 +587,7 @@ class StudyDao {
                COALESCE(m.word, w.word, v.word_key) AS word,
                COALESCE(NULLIF(v.phonetic, ''), NULLIF(m.phonetic, ''), w.phonetic, '') AS phonetic,
                COALESCE(NULLIF(m.meaning_pdf, ''), NULLIF(v.meaning, ''), '') AS meaning_pdf,
+               COALESCE(m.pdf_truncated, 0) AS pdf_truncated,
                COALESCE(NULLIF(v.meaning, ''), NULLIF(m.meaning_ecdict, ''), w.translation, '') AS meaning_ecdict,
                v.tier AS tier,
                v.batch AS batch,
@@ -572,7 +597,7 @@ class StudyDao {
                0 AS audio_miss
         FROM vocab_book_word v
         LEFT JOIN my_words m ON m.word_key = v.word_key
-        LEFT JOIN words w ON w.word = v.word_key
+        LEFT JOIN words w ON w.word = v.word_key COLLATE NOCASE
         LEFT JOIN study_record r ON r.word_key = v.word_key
         WHERE v.book_id = ? AND $tierClause
           AND (r.word_key IS NULL OR r.started = 0)
@@ -584,24 +609,32 @@ class StudyDao {
         [AppDatabase.ieltsCoreBookId, remainingNew + 10],
       );
 
-      // 若分层表尚未灌入（例如精简测试库），回落 820 词表。
+      // 仅在分层表完全为空（精简测试库）时才回落 820 词表，避免 1A 学完拖进 Tier 2/3 冷存档。
       if (coreRows.isEmpty) {
-        coreRows = await db.rawQuery(
-          '''
-          SELECT m.word_key AS word_key, m.word AS word,
-                 m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
-                 m.meaning_ecdict AS meaning_ecdict,
-                 '' AS tier, '' AS batch, '' AS family_words, '' AS confusable,
-                 '词表' AS book_label, 0 AS audio_miss
-          FROM my_words m
-          LEFT JOIN study_record r ON r.word_key = m.word_key
-          WHERE (r.word_key IS NULL OR r.started = 0)
-            AND COALESCE(r.killed, 0) = 0
-          ORDER BY m.no ASC
-          LIMIT ?
-          ''',
-          [remainingNew + 10],
-        );
+        final hasBook = Sqflite.firstIntValue(await db.rawQuery(
+              'SELECT COUNT(*) FROM vocab_book_word WHERE book_id = ?',
+              [AppDatabase.ieltsCoreBookId],
+            )) ??
+            0;
+        if (hasBook == 0) {
+          coreRows = await db.rawQuery(
+            '''
+            SELECT m.word_key AS word_key, m.word AS word,
+                   m.phonetic AS phonetic, m.meaning_pdf AS meaning_pdf,
+                   COALESCE(m.pdf_truncated, 0) AS pdf_truncated,
+                   m.meaning_ecdict AS meaning_ecdict,
+                   '' AS tier, '' AS batch, '' AS family_words, '' AS confusable,
+                   '词表' AS book_label, 0 AS audio_miss
+            FROM my_words m
+            LEFT JOIN study_record r ON r.word_key = m.word_key
+            WHERE (r.word_key IS NULL OR r.started = 0)
+              AND COALESCE(r.killed, 0) = 0
+            ORDER BY m.no ASC
+            LIMIT ?
+            ''',
+            [remainingNew + 10],
+          );
+        }
       }
 
       // 收藏本队列：优先出 Tier 1A 词条，兼容自加/导入短语不丢失
@@ -619,7 +652,7 @@ class StudyDao {
                '收藏本' AS book_label,
                COALESCE(r.audio_miss, 0) AS audio_miss
         FROM user_added_words u
-        LEFT JOIN words w ON w.word = u.word_key
+        LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
         LEFT JOIN vocab_book_word v ON v.book_id = ? AND v.word_key = u.word_key
         LEFT JOIN study_record r ON r.word_key = u.word_key
         WHERE (r.word_key IS NULL OR r.started = 0)
@@ -627,7 +660,7 @@ class StudyDao {
         ORDER BY CASE WHEN v.tier = '1A' THEN 0 ELSE 1 END, u.added_at ASC
         LIMIT ?
         ''',
-        [AppDatabase.ieltsCoreBookId, remainingNew + 10],
+        [AppDatabase.ieltsCoreBookId, remainingNew + 60],
       );
     }
 
@@ -758,34 +791,37 @@ class StudyDao {
         .toList();
   }
 
-  /// 纯听音盲测作答：未听出自动标入「听觉漏词」并按 Again 调度。
+  /// 纯听音盲测作答（单事务：评分调度 + 听觉漏词标记原子落库）。
   Future<AnswerResult> recordBlindResult({
     required StudyCard card,
     required bool heard,
     DateTime? now,
   }) async {
-    final res = await answerWithRating(
-      card: card,
-      rating: heard ? RecallRating.good : RecallRating.again,
-      questionType: 'blind',
-      now: now,
-    );
     final db = await AppDatabase.open();
-    if (!heard) {
-      await db.rawUpdate(
-        'UPDATE study_record SET audio_miss = 1, audio_miss_count = audio_miss_count + 1 '
-        'WHERE word_key = ?',
-        [card.wordKey],
+    return db.transaction((txn) async {
+      final res = await _answerInTxn(
+        txn: txn,
+        card: card,
+        rating: heard ? RecallRating.good : RecallRating.again,
+        questionType: 'blind',
+        now: now,
       );
-    } else {
-      await db.update(
-        'study_record',
-        {'audio_miss': 0},
-        where: 'word_key = ?',
-        whereArgs: [card.wordKey],
-      );
-    }
-    return res;
+      if (!heard) {
+        await txn.rawUpdate(
+          'UPDATE study_record SET audio_miss = 1, audio_miss_count = audio_miss_count + 1 '
+          'WHERE word_key = ?',
+          [card.wordKey],
+        );
+      } else {
+        await txn.update(
+          'study_record',
+          {'audio_miss': 0},
+          where: 'word_key = ?',
+          whereArgs: [card.wordKey],
+        );
+      }
+      return res;
+    });
   }
 
   /// 兼容旧四选一接口：映射为 FSRS Good / Again。
@@ -809,124 +845,143 @@ class StudyDao {
     DateTime? now,
   }) async {
     final db = await AppDatabase.open();
+    return db.transaction((txn) => _answerInTxn(
+          txn: txn,
+          card: card,
+          rating: rating,
+          questionType: questionType,
+          now: now,
+        ));
+  }
+
+  Future<AnswerResult> _answerInTxn({
+    required DatabaseExecutor txn,
+    required StudyCard card,
+    required RecallRating rating,
+    required String questionType,
+    DateTime? now,
+  }) async {
     final n = now ?? DateTime.now();
     final nowUtc = FsrsScheduler.ensureUtc(n);
     final nowMs = nowUtc.millisecondsSinceEpoch;
     final range = todayRange(n);
     final correct = rating != RecallRating.again;
+    // 只有 Good / Easy 才计入连对 streak；Hard（模糊）保持不变，防 3 次模糊 10 分钟判「已掌握」。
+    final countsForStreak =
+        rating == RecallRating.good || rating == RecallRating.easy;
 
-    return db.transaction((txn) async {
-      final rows = await txn.query(
+    final rows = await txn.query(
+      'study_record',
+      where: 'word_key = ?',
+      whereArgs: [card.wordKey],
+      limit: 1,
+    );
+    final row = rows.isEmpty ? null : rows.first;
+    final started = row != null && ((row['started'] as int?) ?? 0) == 1;
+    final prevBox = (row?['box'] as int?) ?? 0;
+    final prevStreak = (row?['streak'] as int?) ?? 0;
+    final prevPeak = (row?['peak_box'] as int?) ?? 0;
+    final prevCc = (row?['correct_count'] as int?) ?? 0;
+    final prevWc = (row?['wrong_count'] as int?) ?? 0;
+    final prevReps = (row?['fsrs_reps'] as int?) ?? (prevCc + prevWc);
+    final prevLapses = (row?['fsrs_lapses'] as int?) ?? prevWc;
+    final legacyBox = (row?['legacy_box'] as int?) ?? (started ? prevBox : 0);
+
+    fsrs.Card currentCard;
+    final decoded = FsrsScheduler.decodeCard(row?['fsrs_json'] as String?);
+    if (decoded != null) {
+      currentCard = decoded;
+    } else if (started && prevBox > 0) {
+      currentCard = FsrsScheduler.migrateFromLeitnerBox(
+        wordKey: card.wordKey,
+        box: prevBox,
+        dueAtMs: row['due_at'] as int?,
+        lastSeenAtMs: row['last_seen_at'] as int?,
+        now: nowUtc,
+      );
+    } else {
+      currentCard = FsrsScheduler.newCard(card.wordKey, now: nowUtc);
+    }
+
+    final outcome = _fsrs.review(currentCard, rating, now: nowUtc);
+    final nextBox = outcome.mappedBox;
+    final nextStreak = !correct
+        ? 0
+        : (countsForStreak ? prevStreak + 1 : prevStreak);
+    final nextPeak = nextBox > prevPeak ? nextBox : prevPeak;
+    final dueAtMs = outcome.card.due.toUtc().millisecondsSinceEpoch;
+
+    final values = <String, Object?>{
+      'word_key': card.wordKey,
+      'box': nextBox,
+      'due_at': dueAtMs,
+      'streak': nextStreak,
+      'correct_count': prevCc + (correct ? 1 : 0),
+      'wrong_count': prevWc + (correct ? 0 : 1),
+      'last_seen_at': nowMs,
+      'retest': outcome.retest ? 1 : 0,
+      'peak_box': nextPeak,
+      'started': 1,
+      'fsrs_json': FsrsScheduler.encodeCard(outcome.card),
+      'fsrs_state': outcome.card.state.value,
+      'fsrs_stability': outcome.card.stability ?? 0.0,
+      'fsrs_difficulty': outcome.card.difficulty ?? 0.0,
+      'fsrs_reps': prevReps + 1,
+      'fsrs_lapses': prevLapses + (correct ? 0 : 1),
+      'legacy_box': legacyBox,
+    };
+
+    if (row == null) {
+      values['first_seen_at'] = n.millisecondsSinceEpoch;
+      values['starred'] = 0;
+      values['killed'] = 0;
+      values['audio_miss'] = 0;
+      values['audio_miss_count'] = 0;
+      await txn.insert('study_record', values);
+    } else {
+      if (!started) values['first_seen_at'] = n.millisecondsSinceEpoch;
+      await txn.update(
         'study_record',
+        values,
         where: 'word_key = ?',
         whereArgs: [card.wordKey],
-        limit: 1,
       );
-      final row = rows.isEmpty ? null : rows.first;
-      final started = row != null && ((row['started'] as int?) ?? 0) == 1;
-      final prevBox = (row?['box'] as int?) ?? 0;
-      final prevStreak = (row?['streak'] as int?) ?? 0;
-      final prevPeak = (row?['peak_box'] as int?) ?? 0;
-      final prevCc = (row?['correct_count'] as int?) ?? 0;
-      final prevWc = (row?['wrong_count'] as int?) ?? 0;
-      final prevReps = (row?['fsrs_reps'] as int?) ?? (prevCc + prevWc);
-      final prevLapses = (row?['fsrs_lapses'] as int?) ?? prevWc;
-      final legacyBox = (row?['legacy_box'] as int?) ?? (started ? prevBox : 0);
+    }
 
-      fsrs.Card currentCard;
-      final decoded = FsrsScheduler.decodeCard(row?['fsrs_json'] as String?);
-      if (decoded != null) {
-        currentCard = decoded;
-      } else if (started && prevBox > 0) {
-        currentCard = FsrsScheduler.migrateFromLeitnerBox(
-          wordKey: card.wordKey,
-          box: prevBox,
-          dueAtMs: row['due_at'] as int?,
-          lastSeenAtMs: row['last_seen_at'] as int?,
-          now: nowUtc,
-        );
-      } else {
-        currentCard = FsrsScheduler.newCard(card.wordKey, now: nowUtc);
-      }
-
-      final outcome = _fsrs.review(currentCard, rating, now: nowUtc);
-      final nextBox = outcome.mappedBox;
-      final nextStreak = correct ? prevStreak + 1 : 0;
-      final nextPeak = nextBox > prevPeak ? nextBox : prevPeak;
-      final dueAtMs = outcome.card.due.toUtc().millisecondsSinceEpoch;
-
-      final values = <String, Object?>{
-        'word_key': card.wordKey,
-        'box': nextBox,
-        'due_at': dueAtMs,
-        'streak': nextStreak,
-        'correct_count': prevCc + (correct ? 1 : 0),
-        'wrong_count': prevWc + (correct ? 0 : 1),
-        'last_seen_at': nowMs,
-        'retest': outcome.retest ? 1 : 0,
-        'peak_box': nextPeak,
-        'started': 1,
-        'fsrs_json': FsrsScheduler.encodeCard(outcome.card),
-        'fsrs_state': outcome.card.state.value,
-        'fsrs_stability': outcome.card.stability ?? 0.0,
-        'fsrs_difficulty': outcome.card.difficulty ?? 0.0,
-        'fsrs_reps': prevReps + 1,
-        'fsrs_lapses': prevLapses + (correct ? 0 : 1),
-        'legacy_box': legacyBox,
-      };
-
-      if (row == null) {
-        values['first_seen_at'] = n.millisecondsSinceEpoch;
-        values['starred'] = 0;
-        values['killed'] = 0;
-        values['audio_miss'] = 0;
-        values['audio_miss_count'] = 0;
-        await txn.insert('study_record', values);
-      } else {
-        if (!started) values['first_seen_at'] = n.millisecondsSinceEpoch;
-        await txn.update(
-          'study_record',
-          values,
-          where: 'word_key = ?',
-          whereArgs: [card.wordKey],
-        );
-      }
-
-      await txn.insert('study_log', {
-        'word_key': card.wordKey,
-        'at': n.millisecondsSinceEpoch,
-        'correct': correct ? 1 : 0,
-        'question_type': questionType,
-        'rating': rating.value,
-      });
-
-      if (correct) {
-        final firstSeen = (row?['first_seen_at'] as int?) ?? n.millisecondsSinceEpoch;
-        final isNewToday =
-            !started || (firstSeen >= range.from && firstSeen < range.to);
-        await txn.insert(
-          'daily_stat',
-          {
-            'day': dayKey(n),
-            'word_key': card.wordKey,
-            'kind': isNewToday ? 0 : 1,
-            'at': n.millisecondsSinceEpoch,
-          },
-          conflictAlgorithm: dayStatConflict,
-        );
-      }
-
-      return AnswerResult(
-        box: nextBox,
-        dueInDays: outcome.interval.inDays,
-        retest: outcome.retest,
-        promoted: nextBox > prevBox,
-        demoted: nextBox < prevBox,
-        intervalLabel: FsrsScheduler.formatInterval(outcome.interval),
-        damped: outcome.damped,
-        overdueDays: outcome.overdueDays,
-      );
+    await txn.insert('study_log', {
+      'word_key': card.wordKey,
+      'at': n.millisecondsSinceEpoch,
+      'correct': correct ? 1 : 0,
+      'question_type': questionType,
+      'rating': rating.value,
     });
+
+    if (correct) {
+      final firstSeen = (row?['first_seen_at'] as int?) ?? n.millisecondsSinceEpoch;
+      final isNewToday =
+          !started || (firstSeen >= range.from && firstSeen < range.to);
+      await txn.insert(
+        'daily_stat',
+        {
+          'day': dayKey(n),
+          'word_key': card.wordKey,
+          'kind': isNewToday ? 0 : 1,
+          'at': n.millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: dayStatConflict,
+      );
+    }
+
+    return AnswerResult(
+      box: nextBox,
+      dueInDays: outcome.interval.inDays,
+      retest: outcome.retest,
+      promoted: nextBox > prevBox,
+      demoted: nextBox < prevBox,
+      intervalLabel: FsrsScheduler.formatInterval(outcome.interval),
+      damped: outcome.damped,
+      overdueDays: outcome.overdueDays,
+    );
   }
 
   StudyCard _card({
@@ -942,7 +997,13 @@ class StudyDao {
     final word = (row['word'] as String?) ?? key;
     final pdf = ((row['meaning_pdf'] as String?) ?? '').trim();
     final ecdict = ((row['meaning_ecdict'] as String?) ?? '').trim();
+    final pdfTrunc = ((row['pdf_truncated'] as int?) ?? 0) == 1;
     final meaning = shortGloss(pdf.isNotEmpty ? pdf : ecdict);
+    final richMeaning = buildRichMeaning(
+      pdf: pdf,
+      ecdict: ecdict,
+      pdfTruncated: pdfTrunc,
+    );
 
     final batch = List<String>.of(lex.batchGlosses)..shuffle(rng);
     final choice = ChoiceOptions.build(
@@ -981,7 +1042,7 @@ class StudyDao {
       word: word,
       phonetic: ((row['phonetic'] as String?) ?? '').trim(),
       meaning: meaning,
-      meaningEcdict: ecdict,
+      meaningEcdict: richMeaning.isNotEmpty ? richMeaning : ecdict,
       box: box,
       isNew: isNew,
       isRetest: isRetest,
@@ -998,6 +1059,7 @@ class StudyDao {
 
   Future<StudyCard?> rebuildCard(String wordKey) async {
     final db = await AppDatabase.open();
+    final key = wordKey.trim().toLowerCase();
     final nowUtc = FsrsScheduler.ensureUtc(DateTime.now());
     final rows = await db.rawQuery(
       '''
@@ -1005,6 +1067,7 @@ class StudyDao {
         SELECT m.word_key AS word_key, m.word AS word,
                COALESCE(NULLIF(m.phonetic, ''), v.phonetic, '') AS phonetic,
                m.meaning_pdf AS meaning_pdf,
+               COALESCE(m.pdf_truncated, 0) AS pdf_truncated,
                COALESCE(NULLIF(m.meaning_ecdict, ''), v.meaning, '') AS meaning_ecdict,
                COALESCE(r.box, 0) AS box,
                r.due_at AS due_at,
@@ -1024,6 +1087,7 @@ class StudyDao {
         SELECT v.word_key AS word_key, v.word_key AS word,
                COALESCE(NULLIF(v.phonetic, ''), w.phonetic, '') AS phonetic,
                '' AS meaning_pdf,
+               0 AS pdf_truncated,
                COALESCE(NULLIF(v.meaning, ''), w.translation, '') AS meaning_ecdict,
                COALESCE(r.box, 0) AS box,
                r.due_at AS due_at,
@@ -1036,7 +1100,7 @@ class StudyDao {
                v.confusable AS confusable,
                '雅思核心' AS book_label
         FROM vocab_book_word v
-        LEFT JOIN words w ON w.word = v.word_key
+        LEFT JOIN words w ON w.word = v.word_key COLLATE NOCASE
         LEFT JOIN study_record r ON r.word_key = v.word_key
         WHERE v.book_id = ?2 AND v.word_key = ?1
           AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = v.word_key)
@@ -1044,6 +1108,7 @@ class StudyDao {
         SELECT COALESCE(w.word, u.word_key) AS word_key,
                COALESCE(w.word, u.word_key) AS word,
                COALESCE(w.phonetic, '') AS phonetic, '' AS meaning_pdf,
+               0 AS pdf_truncated,
                COALESCE(NULLIF(u.meaning, ''), w.translation, '') AS meaning_ecdict,
                COALESCE(r.box, 0) AS box,
                r.due_at AS due_at,
@@ -1053,14 +1118,18 @@ class StudyDao {
                '' AS tier, '' AS batch, '' AS family_words, '' AS confusable,
                '收藏本' AS book_label
         FROM user_added_words u
-        LEFT JOIN words w ON w.word = u.word_key
+        LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
         LEFT JOIN study_record r ON r.word_key = u.word_key
         WHERE u.word_key = ?1
           AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key)
+          AND NOT EXISTS (
+            SELECT 1 FROM vocab_book_word v2
+            WHERE v2.book_id = ?2 AND v2.word_key = u.word_key
+          )
       )
       LIMIT 1
       ''',
-      [wordKey, AppDatabase.ieltsCoreBookId],
+      [key, AppDatabase.ieltsCoreBookId],
     );
     if (rows.isEmpty) return null;
     final row = rows.first;

@@ -36,11 +36,7 @@ class SqlSpellingStore implements SpellingStore {
 
   static const StudyDao _study = StudyDao();
 
-  /// 学习池（820 + 自加词）的公共子查询。
-  ///
-  /// 释义口径与别处一致：`COALESCE(NULLIF(meaning,''), translation, '')`，
-  /// 自加词对 `words` 一律 `LEFT JOIN`（写 INNER 会让不在 43,350 词里的短语
-  /// 凭空消失，v0.9.0 的坑）。
+  /// 学习池（820 + 自加词 + 雅思核心 Tier 1A）的公共子查询。
   static const String _pool = '''
     SELECT m.word_key AS word_key,
            m.word AS word,
@@ -52,9 +48,29 @@ class SqlSpellingStore implements SpellingStore {
            COALESCE(r.first_seen_at, 0) AS first_seen_at,
            COALESCE(r.box, 0) AS box,
            COALESCE(r.retest, 0) AS retest,
+           COALESCE(r.fsrs_state, 0) AS fsrs_state,
            0 AS grp, m.no AS ord
     FROM my_words m
     LEFT JOIN study_record r ON r.word_key = m.word_key
+    UNION ALL
+    SELECT v.word_key,
+           COALESCE(NULLIF(w.word, ''), v.word_key),
+           COALESCE(NULLIF(v.phonetic, ''), w.phonetic, ''),
+           TRIM(COALESCE(NULLIF(v.meaning, ''), w.translation, '')),
+           COALESCE(r.started, 0),
+           COALESCE(r.killed, 0),
+           COALESCE(r.due_at, 0),
+           COALESCE(r.first_seen_at, 0),
+           COALESCE(r.box, 0),
+           COALESCE(r.retest, 0),
+           COALESCE(r.fsrs_state, 0),
+           1, v.tier_order
+    FROM vocab_book_word v
+    LEFT JOIN words w ON w.word = v.word_key COLLATE NOCASE
+    LEFT JOIN study_record r ON r.word_key = v.word_key
+    WHERE v.book_id = '${AppDatabase.ieltsCoreBookId}'
+      AND v.tier = '1A'
+      AND NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = v.word_key)
     UNION ALL
     SELECT u.word_key,
            COALESCE(NULLIF(w.word, ''), u.word_key),
@@ -66,11 +82,18 @@ class SqlSpellingStore implements SpellingStore {
            COALESCE(r.first_seen_at, 0),
            COALESCE(r.box, 0),
            COALESCE(r.retest, 0),
-           1, u.added_at
+           COALESCE(r.fsrs_state, 0),
+           2, u.added_at
     FROM user_added_words u
-    LEFT JOIN words w ON w.word = u.word_key
+    LEFT JOIN words w ON w.word = u.word_key COLLATE NOCASE
     LEFT JOIN study_record r ON r.word_key = u.word_key
     WHERE NOT EXISTS (SELECT 1 FROM my_words m2 WHERE m2.word_key = u.word_key)
+      AND NOT EXISTS (
+        SELECT 1 FROM vocab_book_word v2
+        WHERE v2.book_id = '${AppDatabase.ieltsCoreBookId}'
+          AND v2.tier = '1A'
+          AND v2.word_key = u.word_key
+      )
   ''';
 
   @override
@@ -103,7 +126,7 @@ class SqlSpellingStore implements SpellingStore {
     final due = await _items(
       db,
       'SELECT * FROM ($_pool) WHERE killed = 0 AND started = 1 AND due_at <= ? '
-      'AND (box > 0 OR retest = 1) '
+      'AND (box > 0 OR retest = 1 OR fsrs_state > 0) '
       'ORDER BY due_at ASC, grp ASC, ord ASC',
       [n.millisecondsSinceEpoch],
     );

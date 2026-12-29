@@ -218,6 +218,8 @@ void main() {
       expect(find.text('不认识'), findsOneWidget);
       expect(find.text('斩词'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('斩词'));
+      await tester.pump();
       await tester.tap(find.text('斩词'));
       // 不用 pumpAndSettle：学习页的氛围层是 24s 循环动画，永远等不到静止。
       await tester.pump();

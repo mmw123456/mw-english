@@ -37,11 +37,11 @@ class DetailDao {
     );
     final dict = await db.query(
       'words',
-      where: 'word = ?',
+      where: 'LOWER(word) = ?',
       whereArgs: [key],
       limit: 1,
     );
-    // 导入的词可能不在内置词典里（v0.9.0），所以三个来源都要问一遍。
+    // 导入的词可能不在内置词典里（v0.9.0）。
     final addedRows = await db.query(
       'user_added_words',
       columns: ['word_key', 'meaning'],
@@ -49,14 +49,26 @@ class DetailDao {
       whereArgs: [key],
       limit: 1,
     );
-    if (mine.isEmpty && dict.isEmpty && addedRows.isEmpty) return null;
+    // 14 个雅思核心/补充词不在 my_words 与 words 里，须兜底查 vocab_book_word。
+    final bookRows = await db.query(
+      'vocab_book_word',
+      where: 'book_id = ? AND word_key = ?',
+      whereArgs: [AppDatabase.ieltsCoreBookId, key],
+      limit: 1,
+    );
+    if (mine.isEmpty && dict.isEmpty && addedRows.isEmpty && bookRows.isEmpty) {
+      return null;
+    }
 
     final my = mine.isEmpty ? null : mine.first;
     final dic = dict.isEmpty ? null : dict.first;
+    final bk = bookRows.isEmpty ? null : bookRows.first;
     final addedMeaning = (addedRows.isEmpty
             ? ''
             : (addedRows.first['meaning'] as String?) ?? '')
         .trim();
+    final bkMeaning = ((bk?['meaning'] as String?) ?? '').trim();
+    final bkPhonetic = ((bk?['phonetic'] as String?) ?? '').trim();
 
     final starRows = await db.query(
       'study_record',
@@ -69,21 +81,27 @@ class DetailDao {
     final forms = parseExchange((dic?['exchange'] as String?) ?? '');
     final record = starRows.isEmpty ? null : starRows.first;
     final started = ((record?['started'] as int?) ?? 0) == 1;
-    // 学习池 = 820 + 自加词（v0.8.0，决策 107）。纯词典词不在池里，没有箱位。
-    final inPool = my != null || addedRows.isNotEmpty;
+    // 学习池 = 820 + 自加词 + 雅思核心/分层词。
+    final inPool = my != null || addedRows.isNotEmpty || bk != null;
 
     // 例句（v0.12.0）：只读资源，与库无关；缺资源时是空表，界面显示「暂无例句」。
     await ExampleBank.ensureLoaded();
     final examples = ExampleBank.forWord(key);
 
-    // 释义取谁：820 词的单词本补充 > 导入时文件自带的 > 内置词典。
-    // 文件自带优先于词典，这是需求「行里自带中文释义的保留原释义」的落点。
+    // 释义取谁：820 词的单词本补充 > 导入时文件自带的 > 内置词典 > 分层词表兜底。
     final myMeaning = ((my?['meaning_ecdict'] as String?) ?? '').trim();
+    final dictMeaning = ((dic?['translation'] as String?) ?? '').trim();
     final meaningEcdict = myMeaning.isNotEmpty
         ? myMeaning
         : (addedMeaning.isNotEmpty
             ? addedMeaning
-            : ((dic?['translation'] as String?) ?? '').trim());
+            : (dictMeaning.isNotEmpty ? dictMeaning : bkMeaning));
+
+    final myPhonetic = ((my?['phonetic'] as String?) ?? '').trim();
+    final dicPhonetic = ((dic?['phonetic'] as String?) ?? '').trim();
+    final phonetic = myPhonetic.isNotEmpty
+        ? myPhonetic
+        : (dicPhonetic.isNotEmpty ? dicPhonetic : bkPhonetic);
 
     return WordDetail(
       wordKey: key,
@@ -91,10 +109,7 @@ class DetailDao {
           (my?['word'] as String?) ??
           (dic?['word'] as String?) ??
           key,
-      phonetic: ((my?['phonetic'] as String?) ??
-              (dic?['phonetic'] as String?) ??
-              '')
-          .trim(),
+      phonetic: phonetic,
       meaningPdf: (my?['meaning_pdf'] as String?) ?? '',
       pdfTruncated: ((my?['pdf_truncated'] as int?) ?? 0) == 1,
       meaningEcdict: meaningEcdict,
@@ -142,7 +157,7 @@ class DetailDao {
       '''
       SELECT s.syn_key, s.distinction, w.translation, w.phonetic
       FROM synonyms s
-      LEFT JOIN words w ON w.word = s.syn_key
+      LEFT JOIN words w ON w.word = s.syn_key COLLATE NOCASE
       WHERE s.word_key = ?
       ORDER BY s.rank ASC
       ''',
@@ -172,7 +187,8 @@ class DetailDao {
       '''
       SELECT word, translation, frq
       FROM words
-      WHERE word LIKE ?1 AND LENGTH(word) BETWEEN ?2 AND ?3 AND word <> ?4
+      WHERE word LIKE ?1 ESCAPE '\\' AND LENGTH(word) BETWEEN ?2 AND ?3 AND LOWER(word) <> ?4
+      ORDER BY CASE WHEN frq = 0 THEN 999999 ELSE frq END ASC
       LIMIT 4000
       ''',
       ['${key[0]}%', len - 2, len + 2, key],
@@ -209,44 +225,43 @@ class DetailDao {
 
   static int _frqRank(int frq) => frq <= 0 ? 999999 : frq;
 
-  /// 星标开关。没有学习记录时补一条空壳（`started = 0`，不算学过）。
-  ///
-  /// `first_seen_at` 写 0 表示「还没真正开始学」，等第一次答题时再改成当时时间，
-  /// 否则单纯加个星标就会被算进当天的「已学新词」。
+  /// 星标开关（事务防双击竞态）。没有学习记录时补一条空壳（`started = 0`）。
   Future<bool> toggleStar(String wordKey) async {
     final db = await AppDatabase.open();
     final key = wordKey.trim().toLowerCase();
-    final rows = await db.query(
-      'study_record',
-      columns: ['starred'],
-      where: 'word_key = ?',
-      whereArgs: [key],
-      limit: 1,
-    );
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (rows.isEmpty) {
-      await db.insert(
+    return db.transaction((txn) async {
+      final rows = await txn.query(
         'study_record',
-        {
-          'word_key': key,
-          'box': 0,
-          'due_at': now,
-          'first_seen_at': 0,
-          'starred': 1,
-          'started': 0,
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+        columns: ['starred'],
+        where: 'word_key = ?',
+        whereArgs: [key],
+        limit: 1,
       );
-      return true;
-    }
-    final next = ((rows.first['starred'] as int?) ?? 0) == 1 ? 0 : 1;
-    await db.update(
-      'study_record',
-      {'starred': next},
-      where: 'word_key = ?',
-      whereArgs: [key],
-    );
-    return next == 1;
+      if (rows.isEmpty) {
+        await txn.insert(
+          'study_record',
+          {
+            'word_key': key,
+            'box': 0,
+            'due_at': now,
+            'first_seen_at': 0,
+            'starred': 1,
+            'started': 0,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        return true;
+      }
+      final next = ((rows.first['starred'] as int?) ?? 0) == 1 ? 0 : 1;
+      await txn.update(
+        'study_record',
+        {'starred': next},
+        where: 'word_key = ?',
+        whereArgs: [key],
+      );
+      return next == 1;
+    });
   }
 
   /// 加入我的词表（自加）。已在 820 里就不动。
@@ -275,31 +290,33 @@ class DetailDao {
     );
   }
 
-  /// 从自加词里移除。820 词本来就不能从这里删。
-  ///
-  /// v0.8.0：自加词进调度后，移除它等于把它移出学习池，所以连同
-  /// `study_record` 一起删 —— 不删的话它已经不在池里，却还会占着箱位，
-  /// 首页色带的「已进箱」和池子总数会对不上。`daily_stat` 是历史完成记录，
-  /// 保留不动（那天确实学过这个词）。
+  /// 从自加词里移除（单事务，同时保护 `my_words` 与 `vocab_book_word` 雅思核心进度）。
   Future<void> removeFromMyList(String wordKey) async {
     final db = await AppDatabase.open();
     final key = wordKey.trim().toLowerCase();
-    final inBook = Sqflite.firstIntValue(await db.rawQuery(
-          'SELECT COUNT(*) FROM my_words WHERE word_key = ?',
-          [key],
-        )) ??
-        0;
-    await db.delete(
-      'user_added_words',
-      where: 'word_key = ?',
-      whereArgs: [key],
-    );
-    if (inBook == 0) {
-      await db.delete(
-        'study_record',
+    await db.transaction((txn) async {
+      final inBook = Sqflite.firstIntValue(await txn.rawQuery(
+            'SELECT COUNT(*) FROM my_words WHERE word_key = ?',
+            [key],
+          )) ??
+          0;
+      final inIelts = Sqflite.firstIntValue(await txn.rawQuery(
+            'SELECT COUNT(*) FROM vocab_book_word WHERE book_id = ? AND word_key = ?',
+            [AppDatabase.ieltsCoreBookId, key],
+          )) ??
+          0;
+      await txn.delete(
+        'user_added_words',
         where: 'word_key = ?',
         whereArgs: [key],
       );
-    }
+      if (inBook == 0 && inIelts == 0) {
+        await txn.delete(
+          'study_record',
+          where: 'word_key = ?',
+          whereArgs: [key],
+        );
+      }
+    });
   }
 }
