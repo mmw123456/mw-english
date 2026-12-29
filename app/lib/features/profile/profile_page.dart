@@ -13,10 +13,10 @@ import '../../data/dao/settings_dao.dart';
 import '../stats/stats_page.dart';
 import 'settings_page.dart';
 
-/// 版本行文案（跟 pubspec 0.15.1+33 → arm64 2033 对齐）。
+/// 版本行文案（跟 pubspec 0.15.2+34 → arm64 2034 对齐）。
 @visibleForTesting
 String versionLabel(bool? shaderOn) {
-  const base = '0.15.1 (2033)';
+  const base = '0.15.2 (2034)';
   if (shaderOn == null) return base;
   return '$base · ${shaderOn ? '真折射开' : '玻璃回落'}';
 }

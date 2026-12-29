@@ -827,7 +827,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('word0'), findsOneWidget, reason: '回到同一张卡');
-      expect(find.text('1 / 2'), findsOneWidget, reason: '进度没动');
+      expect(find.bySemanticsLabel('1 / 2'), findsOneWidget, reason: '进度没动');
       // 没答题 → 不会自动跳详情页（答完 500ms 才跳）
       expect(find.text('选出正确的中文意思'), findsOneWidget);
     });

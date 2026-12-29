@@ -768,3 +768,400 @@ class _SonarPainter extends CustomPainter {
       old.progress != progress ||
       old.color != color;
 }
+
+/// 熟知（Easy）轻星散开叠加层（克制 14 粒蓝/橙微星，远轻于斩词 48 粒）。
+class EasySparkOverlay extends StatefulWidget {
+  const EasySparkOverlay({required this.triggerKey, super.key});
+
+  final int triggerKey;
+
+  @override
+  State<EasySparkOverlay> createState() => _EasySparkOverlayState();
+}
+
+class _EasySparkOverlayState extends State<EasySparkOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+  );
+  late final List<_EasySpark> _sparks = List.generate(14, (i) {
+    final seed = (i + 1) * 2654435761;
+    double rnd(int shift) => (((seed >> shift) & 0x3FF) / 1023.0);
+    return _EasySpark(
+      angle: -0.78 + (rnd(0) - 0.5) * 0.92,
+      speed: 0.24 + rnd(7) * 0.28,
+      xOff: 0.64 + (rnd(13) - 0.5) * 0.22,
+      yOff: 0.34 + (rnd(18) - 0.5) * 0.24,
+      radius: 2.2 + (i % 3) * 0.85,
+      colorIndex: i % 3,
+    );
+  });
+
+  @override
+  void didUpdateWidget(covariant EasySparkOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.triggerKey != widget.triggerKey && widget.triggerKey > 0) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _c.value = 1.0;
+      } else {
+        _c.forward(from: 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final colors = p.isDark
+        ? [const Color(0xFF60A5FA), const Color(0xFF93C5FD), p.ringOrange]
+        : [const Color(0xFF2563EB), const Color(0xFF60A5FA), p.ringOrange];
+
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          if (_c.value <= 0 || _c.value >= 1 || MediaQuery.disableAnimationsOf(context)) {
+            return const SizedBox.shrink();
+          }
+          return CustomPaint(
+            painter: _EasySparkPainter(
+              t: _c.value,
+              sparks: _sparks,
+              colors: colors,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _EasySpark {
+  const _EasySpark({
+    required this.angle,
+    required this.speed,
+    required this.xOff,
+    required this.yOff,
+    required this.radius,
+    required this.colorIndex,
+  });
+
+  final double angle;
+  final double speed;
+  final double xOff;
+  final double yOff;
+  final double radius;
+  final int colorIndex;
+}
+
+class _EasySparkPainter extends CustomPainter {
+  const _EasySparkPainter({
+    required this.t,
+    required this.sparks,
+    required this.colors,
+  });
+
+  final double t;
+  final List<_EasySpark> sparks;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    final fade = (1 - t) * (1 - t) * 0.9;
+    final span = math.min(size.width, size.height);
+    for (final s in sparks) {
+      final dx = math.cos(s.angle) * s.speed * span * t;
+      final dy = math.sin(s.angle) * s.speed * span * t + 14 * t * t;
+      final cx = size.width * s.xOff + dx;
+      final cy = size.height * s.yOff + dy;
+      paint.color = colors[s.colorIndex].withValues(alpha: fade);
+      canvas.drawCircle(Offset(cx, cy), s.radius * (1 - 0.42 * t), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_EasySparkPainter old) => old.t != t;
+}
+
+/// 发音按钮：静息为喇叭图标，播音中切为 3 条跳动声波条并扩散一圈细环。
+class SpeakWaveButton extends StatefulWidget {
+  const SpeakWaveButton({
+    required this.speaking,
+    required this.onTap,
+    this.tooltip = '发音',
+    this.iconColor,
+    super.key,
+  });
+
+  final bool speaking;
+  final VoidCallback onTap;
+  final String tooltip;
+  final Color? iconColor;
+
+  @override
+  State<SpeakWaveButton> createState() => _SpeakWaveButtonState();
+}
+
+class _SpeakWaveButtonState extends State<SpeakWaveButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 780),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant SpeakWaveButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.speaking != widget.speaking) _sync();
+  }
+
+  void _sync() {
+    final disable = MediaQuery.disableAnimationsOf(context);
+    if (widget.speaking && !disable) {
+      if (!_c.isAnimating) _c.repeat();
+    } else {
+      _c.stop();
+      _c.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppColors.of(context);
+    final disable = MediaQuery.disableAnimationsOf(context);
+    final color = widget.iconColor ?? p.textPrimary;
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: InkWell(
+        onTap: widget.onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: AnimatedBuilder(
+            animation: _c,
+            builder: (context, _) {
+              final showBars = widget.speaking && !disable;
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (showBars)
+                    Container(
+                      width: 28 + 14 * _c.value,
+                      height: 28 + 14 * _c.value,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: p.ringOrange.withValues(
+                            alpha: (1 - _c.value) * 0.6,
+                          ),
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  if (showBars)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (var i = 0; i < 3; i++)
+                          Container(
+                            width: 2.5,
+                            height: 5 +
+                                9 *
+                                    (0.5 +
+                                        0.5 *
+                                            math.sin(
+                                              (_c.value * math.pi * 2) +
+                                                  i * 1.3,
+                                            )),
+                            margin: const EdgeInsets.symmetric(horizontal: 1.2),
+                            decoration: BoxDecoration(
+                              color: p.ringOrange,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                      ],
+                    )
+                  else
+                    Icon(
+                      Icons.volume_up_rounded,
+                      size: 22,
+                      color: widget.speaking ? p.ringOrange : color,
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏数字滚入切换（配合「忘记」重测时的队列 +1 微跳）。
+class RollingCounterText extends StatelessWidget {
+  const RollingCounterText({
+    required this.value,
+    required this.style,
+    super.key,
+  });
+
+  final int value;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final disable = MediaQuery.disableAnimationsOf(context);
+    if (disable) {
+      return Text('$value', style: style);
+    }
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.45),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: Text(
+          '$value',
+          key: ValueKey<int>(value),
+          style: style,
+        ),
+      ),
+    );
+  }
+}
+
+/// 评分语义微动小图标：`wave`（模糊）与 `check`（认识描边绘制）。
+class RatingWaveIcon extends StatelessWidget {
+  const RatingWaveIcon({required this.color, this.size = 15, super.key});
+
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _WaveIconPainter(color: color),
+    );
+  }
+}
+
+class _WaveIconPainter extends CustomPainter {
+  const _WaveIconPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.9
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    for (final yRatio in const [0.34, 0.68]) {
+      final y = size.height * yRatio;
+      final path = Path()
+        ..moveTo(size.width * 0.08, y)
+        ..quadraticBezierTo(
+          size.width * 0.28,
+          y - size.height * 0.16,
+          size.width * 0.5,
+          y,
+        )
+        ..quadraticBezierTo(
+          size.width * 0.72,
+          y + size.height * 0.16,
+          size.width * 0.92,
+          y,
+        );
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WaveIconPainter old) => old.color != color;
+}
+
+class AnimatedCheckIcon extends StatelessWidget {
+  const AnimatedCheckIcon({
+    required this.progress,
+    required this.color,
+    this.size = 15,
+    super.key,
+  });
+
+  final double progress;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _CheckIconPainter(progress: progress.clamp(0.0, 1.0), color: color),
+    );
+  }
+}
+
+class _CheckIconPainter extends CustomPainter {
+  const _CheckIconPainter({required this.progress, required this.color});
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * 0.16, size.height * 0.54)
+      ..lineTo(size.width * 0.42, size.height * 0.78)
+      ..lineTo(size.width * 0.86, size.height * 0.26);
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty) return;
+    final draw = metrics.first.extractPath(0, metrics.first.length * progress);
+    canvas.drawPath(
+      draw,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.1
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CheckIconPainter old) =>
+      old.progress != progress || old.color != color;
+}
